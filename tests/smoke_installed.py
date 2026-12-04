@@ -113,16 +113,29 @@ def main() -> int:
             db.delete()
 
     # The console script the package declares has to resolve.
-    entry = subprocess.run(
-        [sys.executable, "-c", "from pysirix.shell.sirixsh import main; print('ok')"],
-        capture_output=True,
-        text=True,
-    )
+    entry = _check_console_entrypoint(installed)
     if entry.returncode != 0:
-        return fail(f"the pysirix console script does not import: {entry.stderr.strip()}")
+        return fail(f"the pysirix console script does not resolve: {entry.stderr.strip()}")
 
     print("smoke test passed")
     return 0
+
+
+def _check_console_entrypoint(installed: pathlib.Path) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "from importlib.metadata import distribution; "
+            "entry, = (ep for ep in distribution('pysirix').entry_points "
+            "if ep.group == 'console_scripts' and ep.name == 'pysirix'); "
+            "assert callable(entry.load())",
+        ],
+        cwd=installed.parent,
+        capture_output=True,
+        text=True,
+    )
 
 
 def fail(message: str) -> int:
