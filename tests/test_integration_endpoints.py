@@ -7,9 +7,12 @@ check. They are skipped rather than failed when no server is reachable, so a
 contributor without Docker still gets a meaningful run; CI starts one with
 ``test.sh``, pinned to a fixed 1.0 server image digest.
 """
+import asyncio
+import inspect
 import json
 import uuid
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -381,6 +384,57 @@ def test_py052_commit_message_is_recorded(resource):
     """PY-052: the commit message a write carried comes back out of the history."""
     resource.update(1, {"c": 3}, Insert.CHILD, commit_message="added c")
     assert resource.history()[0]["commitMessage"] == "added c"
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("db_type", [
+    DBType.JSON,
+    pytest.param(DBType.XML, marks=pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason="sirix-rest-xml-update-commit-metadata: server discards XML update metadata",
+    )),
+])
+def test_py052_update_commit_metadata_persists(db_type, asynchronous):
+    """PY-052: history must retain the update's supplied message and timestamp."""
+    async def check():
+        async def resolve(result):
+            return await result if inspect.isawaitable(result) else result
+
+        client = (httpx.AsyncClient if asynchronous else httpx.Client)(base_url=BASE_URL)
+        session = None
+        try:
+            factory = pysirix.sirix_async if asynchronous else pysirix.sirix_sync
+            session = await resolve(factory("admin", "admin", client))
+            db = session.database(unique_db_name(), db_type)
+            await resolve(db.create())
+            try:
+                res = db.resource("res")
+                await resolve(res.create(
+                    {"original": 1} if db_type == DBType.JSON else "<root><original/></root>",
+                    commit_message="created",
+                    commit_timestamp=datetime(2020, 1, 1, tzinfo=timezone.utc),
+                ))
+                timestamp = datetime(2020, 1, 2, tzinfo=timezone.utc)
+                await resolve(res.update(
+                    1, {"added": 2} if db_type == DBType.JSON else "<added/>", Insert.CHILD,
+                    commit_message="updated", commit_timestamp=timestamp,
+                ))
+                latest = (await resolve(res.history()))[0]
+                # PY-052 and the served OpenAPI commit parameters are the oracle:
+                # HTTP 200 alone does not prove that the server saved either field.
+                assert (
+                    latest["revision"], latest["commitMessage"],
+                    datetime.fromisoformat(latest["revisionTimestamp"].replace("Z", "+00:00")),
+                ) == (2, "updated", timestamp)
+            finally:
+                await resolve(db.delete())
+        finally:
+            if session is not None:
+                session.dispose()
+            await resolve(client.aclose() if asynchronous else client.close())
+
+    asyncio.run(check())
 
 
 def test_py041_create_commit_message_is_recorded(sirix):

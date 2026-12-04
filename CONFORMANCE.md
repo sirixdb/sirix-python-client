@@ -153,3 +153,12 @@ because only the parameters were ever asserted.
 | PY-140 | A revision range is two revision numbers or two timestamps; one of each raises `ValueError`. The server has a separate parameter pair for each kind and no way to express a mixed range. |
 | PY-141 | An update serializes its payload the same way a create does: a `str` is sent as given, a JSON document is `json.dumps`-ed, an XML element is `ET.tostring`-ed. |
 
+## Server follow-ups
+
+- `sirix-rest-xml-update-commit-metadata`: the pinned server accepts XML updates
+  but discards their `commitMessage` and `commitTimestamp`, retaining the creation
+  message and using the current time. The SDK continues forwarding both fields.
+  `test_py052_update_commit_metadata_persists` checks their persistence through
+  history for both clients; only XML is a strict expected failure. A server fix
+  produces an unexpected pass that fails CI until the marker is removed. JSON
+  remains a required passing check.
