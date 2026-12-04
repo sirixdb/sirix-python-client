@@ -14,7 +14,7 @@ import pytest
 import pysirix
 from pysirix import DBType, SirixServerError
 
-from .conftest import RecordingServer
+from .conftest import RecordingServer, run_async
 
 
 JSON_MEDIA = "application/json"
@@ -332,28 +332,29 @@ def test_client_create_resource_does_not_ask_for_dewey_ids_by_default(mock_sirix
 # ------------------------------------------------------------------ PY-138..141
 
 
-@pytest.mark.parametrize(
-    "db_type,expected", [(DBType.JSON, JSON_MEDIA), (DBType.XML, XML_MEDIA)]
-)
-def test_py138_history_sends_a_matching_accept(make_mock_sirix, db_type, expected):
-    """PY-138: history returns a body, so it has to say what it will take."""
-    server = RecordingServer(json_body={"history": []})
-    sirix = make_mock_sirix(server)
-    sirix.database("db", db_type).resource("res").history()
-    assert server.only("GET", "/db/res/history").headers["accept"] == expected
-
-
-@pytest.mark.parametrize(
-    "db_type,expected", [(DBType.JSON, JSON_MEDIA), (DBType.XML, XML_MEDIA)]
-)
-def test_py138_path_summary_sends_a_matching_accept(
-    make_mock_sirix, db_type, expected
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("db_type", [DBType.JSON, DBType.XML])
+@pytest.mark.parametrize("method,key,path", [
+    ("history", "history", "history"),
+    ("path_summary", "pathSummary", "pathSummary"),
+])
+def test_py138_metadata_endpoints_request_json(
+    make_mock_sirix, asynchronous, db_type, method, key, path
 ):
-    """PY-138: and so does the path summary."""
-    server = RecordingServer(json_body={"pathSummary": []})
-    sirix = make_mock_sirix(server)
-    sirix.database("db", db_type).resource("res").path_summary()
-    assert server.only("GET", "/db/res/pathSummary").headers["accept"] == expected
+    """PY-138: the server route table produces JSON for history/pathSummary."""
+    server = RecordingServer(json_body={key: []})
+
+    async def action(sirix):
+        return await getattr(sirix.database("db", db_type).resource("res"), method)()
+
+    if asynchronous:
+        result = run_async(server, action)
+    else:
+        sirix = make_mock_sirix(server)
+        result = getattr(sirix.database("db", db_type).resource("res"), method)()
+        sirix.dispose()
+    assert result == []
+    assert server.only("GET", f"/db/res/{path}").headers["accept"] == JSON_MEDIA
 
 
 def test_py138_path_summary_revision_is_sent_when_given(make_mock_sirix):

@@ -58,7 +58,7 @@ The server treats some parameters as "present or absent", not "true or false".
 |---|---|
 | PY-040 | `hashType` is always sent, and defaults to `NONE`, matching the server default. `ROLLING` and `POSTORDER` reach the server unchanged. |
 | PY-041 | `commitMessage` and `commitTimestamp` are forwarded on resource creation when given. |
-| PY-042 | Bulk creation (`POST /{database}`, `multipart/form-data`) is **not exposed**. The endpoint answers `201` and creates nothing: `CreateMultipleResources` delegates to `AbstractCreateHandler.handle`, which returns early for a request with no `:resource` path parameter -- as its own comment acknowledges -- so the upload branch is unreachable. A client method that silently loses every uploaded resource is worse than its absence, so pysirix ships none until the server is fixed. |
+| PY-042 | `Database.create_resources()` uploads serialized documents with `POST /{database}` using `multipart/form-data`. Each filename names a resource; every part uses the database type's media type. `hashType` defaults to `NONE`; `useDeweyIDs` is sent only when enabled. The server creates a missing database, imports files in order, and preserves earlier successful imports if a later file fails. |
 
 ## 6. Updates
 
@@ -94,16 +94,14 @@ The server treats some parameters as "present or absent", not "true or false".
 | PY-083 | `GET /{database}/{resource}/pathSummary` is exposed, with the optional `revision` parameter. |
 | PY-084 | `POST /logout` is **not exposed**. It cannot succeed with the payload its own specification documents: it decodes the body with Vert.x `UserConverter`, which wants a serialized `User` (`{"principal": ..., "attributes": ...}`) rather than the bare principal `POST /token` returns, and it then asks `OAuth2Auth.revoke` for the token types `access-token`/`refresh-token`, looking them up under those exact keys in a principal that spells them `access_token`/`refresh_token` -- so it fails `"Cannot revoke null token"` even once the body is reshaped. `Sirix.dispose()` stops the local refresh; revoking server-side waits on the server fix. |
 
-There is **no** `revert` endpoint on the SirixDB 1.0 server — `SirixVerticle`
-registers no such route and `openapi.yaml` documents none — so pysirix exposes
-none. Reverting is done with a JSONiq updating query.
+| PY-085 | `Resource.revert()` posts JSON to `/{database}/{resource}/revert` with required `targetRevision` and optional `expectedHead` and `message`. It returns `revision` and `previousHead`. Restoration appends a revision for JSON and XML, preserves older revisions, and rejects a stale expected head with 409 without committing. No node hash precondition or query parameters are sent. |
 
 ## 10. Authentication
 
 | ID | Requirement |
 |---|---|
-| PY-090 | Every field of the token response except `access_token` is optional. A server started with `auth.mode=none` returns a principal without `expires_in`, `refresh_token` or `token_type`; pysirix must authenticate against it rather than raise. |
-| PY-091 | No refresh is scheduled when the token response carries no usable `expires_in`. |
+| PY-090 | Every field of the token response except `access_token` is optional. A server started with `auth.mode=none` returns a principal without `expires_in`, `refresh_token` or `token_type`; pysirix must authenticate against it rather than raise. A response missing `access_token` fails authentication, including refresh responses. |
+| PY-091 | No refresh is scheduled without a usable positive `expires_in` and a refresh token. Every positive lifetime with a refresh token schedules renewal before expiry, including lifetimes within the refresh leeway. |
 | PY-092 | A missing `token_type` defaults to `Bearer` in the `Authorization` header. |
 | PY-093 | A refresh is only attempted when a `refresh_token` was issued. |
 | PY-094 | `dispose()` is safe to call whether or not a refresh was ever scheduled. |
@@ -149,8 +147,8 @@ because only the parameters were ever asserted.
 | PY-134 | Deleting a resource is `DELETE /{database}/{resource}`, and sends `nodeId` only when a node is named -- including node 0. |
 | PY-135 | The token request body is `{"username", "password", "grant_type": "password"}`. |
 | PY-136 | Token field names are normalised from `-` to `_`, so a server that hyphenates them is understood. |
-| PY-137 | A scheduled refresh fires `REFRESH_LEEWAY_SECONDS` before expiry, on a daemon thread, so it cannot hold the interpreter open at exit. |
-| PY-138 | A read sends `Accept` matching the database type on every path that returns a body, `history` and `pathSummary` included. |
+| PY-137 | A scheduled refresh fires `REFRESH_LEEWAY_SECONDS` before expiry, or halfway through a positive lifetime at or below that leeway. Synchronous timers run on daemon threads so they cannot hold the interpreter open at exit. |
+| PY-138 | Resource reads send `Accept` matching the database type. `history` and `pathSummary` always send `Accept: application/json`, for both JSON and XML resources. |
 | PY-139 | An update sends `Content-Type` matching the database type, `nodeId`, and `insert`; a delete sends `Content-Type` too. When no precondition was supplied, the hash is fetched for the node being changed, not another. |
 | PY-140 | A revision range is two revision numbers or two timestamps; one of each raises `ValueError`. The server has a separate parameter pair for each kind and no way to express a mixed range. |
 | PY-141 | An update serializes its payload the same way a create does: a `str` is sent as given, a JSON document is `json.dumps`-ed, an XML element is `ET.tostring`-ed. |

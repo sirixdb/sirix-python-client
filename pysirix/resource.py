@@ -13,30 +13,6 @@ from pysirix.async_client import AsyncClient
 from pysirix.types import Commit, PathSummaryNode
 
 
-def _resolve_pagination_cursor(
-    start_node_key: Optional[int], top_level_skip_last_node: Optional[int]
-) -> Optional[int]:
-    """
-    Resolve the single ``startNodeKey`` pagination cursor from its current name and
-    its deprecated alias.
-
-    ``top_level_skip_last_node`` was pysirix's name for the cursor while the server
-    called the parameter ``lastTopLevelNodeKey``; the server renamed it to
-    ``startNodeKey``, so the Python parameter follows. Two names for one wire
-    parameter must not silently disagree.
-    """
-    if (
-        start_node_key is not None
-        and top_level_skip_last_node is not None
-        and start_node_key != top_level_skip_last_node
-    ):
-        raise ValueError(
-            "start_node_key and top_level_skip_last_node are the same pagination "
-            "cursor and were given different values; pass only start_node_key"
-        )
-    return start_node_key if start_node_key is not None else top_level_skip_last_node
-
-
 class Resource:
     def __init__(
         self,
@@ -128,7 +104,6 @@ class Resource:
         max_level: Union[int, None] = None,
         top_level_limit: Optional[int] = None,
         top_level_skip_last_node: Optional[int] = None,
-        start_node_key: Optional[int] = None,
         number_of_nodes: Optional[int] = None,
         max_children: Optional[int] = None,
         pretty_print: bool = False,
@@ -142,8 +117,7 @@ class Resource:
         :param max_level: the maximum depth for reading sub-nodes, defaults to latest.
         :param top_level_limit: the maximum number of top level nodes to return,
                 sent as ``nextTopLevelNodes`` (used for paging; JSON only).
-        :param top_level_skip_last_node: deprecated alias for ``start_node_key``.
-        :param start_node_key: the paging cursor -- the node key of the last top level
+        :param top_level_skip_last_node: the paging cursor -- the node key of the last top level
                 node of the previous page -- sent as ``startNodeKey`` (JSON only).
         :param number_of_nodes: a hard cap on the number of nodes serialized,
                 sent as ``numberOfNodes`` (JSON only).
@@ -173,7 +147,6 @@ class Resource:
             max_level,
             top_level_limit,
             top_level_skip_last_node,
-            start_node_key,
             number_of_nodes,
             max_children,
             pretty_print,
@@ -190,7 +163,6 @@ class Resource:
         max_level: Optional[int] = None,
         top_level_limit: Optional[int] = None,
         top_level_skip_last_node: Optional[int] = None,
-        start_node_key: Optional[int] = None,
         number_of_nodes: Optional[int] = None,
         max_children: Optional[int] = None,
         pretty_print: bool = False,
@@ -206,8 +178,7 @@ class Resource:
         :param meta_type: the type of metadata to return, defaults to all.
         :param max_level: the maximum depth for reading sub-nodes, defaults to latest.
         :param top_level_limit: see :py:meth:`read`.
-        :param top_level_skip_last_node: deprecated alias for ``start_node_key``.
-        :param start_node_key: see :py:meth:`read`.
+        :param top_level_skip_last_node: see :py:meth:`read`.
         :param number_of_nodes: see :py:meth:`read`.
         :param max_children: see :py:meth:`read`.
         :param pretty_print: see :py:meth:`read`.
@@ -219,7 +190,6 @@ class Resource:
             max_level,
             top_level_limit,
             top_level_skip_last_node,
-            start_node_key,
             number_of_nodes,
             max_children,
             pretty_print,
@@ -236,7 +206,6 @@ class Resource:
         max_level: Union[int, None] = None,
         top_level_limit: Optional[int] = None,
         top_level_skip_last_node: Optional[int] = None,
-        start_node_key: Optional[int] = None,
         number_of_nodes: Optional[int] = None,
         max_children: Optional[int] = None,
         pretty_print: bool = False,
@@ -244,7 +213,6 @@ class Resource:
         """
         Helper method to build a parameters ``dict`` for reading a resource.
         """
-        cursor = _resolve_pagination_cursor(start_node_key, top_level_skip_last_node)
         params: Dict[str, Union[str, int]] = {}
         if node_id is not None:
             params["nodeId"] = node_id
@@ -252,8 +220,8 @@ class Resource:
             params["maxLevel"] = max_level
         if top_level_limit is not None:
             params["nextTopLevelNodes"] = top_level_limit
-        if cursor is not None:
-            params["startNodeKey"] = cursor
+        if top_level_skip_last_node is not None:
+            params["startNodeKey"] = top_level_skip_last_node
         if number_of_nodes is not None:
             params["numberOfNodes"] = number_of_nodes
         if max_children is not None:
@@ -326,6 +294,28 @@ class Resource:
         """
         return self._client.path_summary(
             self.db_name, self.db_type, self.resource_name, revision
+        )
+
+    def revert(
+        self,
+        target_revision: int,
+        expected_head: Optional[int] = None,
+        message: Optional[str] = None,
+    ) -> Union[Dict[str, int], Awaitable[Dict[str, int]]]:
+        """
+        Restore a whole JSON or XML resource as a new revision.
+
+        :param target_revision: retained revision number to restore.
+        :param expected_head: fail with 409 if the current head differs.
+                Omit only when intentionally accepting the current head.
+        :param message: optional commit message.
+        :return: a dict containing ``revision`` and ``previousHead``.
+
+        This operation appends a revision even when restoring the current head.
+        After an ambiguous network failure, inspect history before retrying.
+        """
+        return self._client.revert(
+            self.db_name, self.resource_name, target_revision, expected_head, message
         )
 
     def diff(

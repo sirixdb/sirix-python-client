@@ -1,7 +1,2 @@
-pytest>=7.4
-pytest-asyncio>=0.21
-pytest-cov>=4.1
-coverage>=7.3
-mutmut>=2.4
-Sphinx>=7.2
-sphinx-rtd-theme>=2.0
+-r requirements-all.txt
+mutmut>=2.4,<3

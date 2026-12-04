@@ -106,12 +106,34 @@ with the body:
 ```python
 from pysirix import unwrap_paginated_records
 
-page = resource.read(None, top_level_limit=10, start_node_key=cursor)
+page = resource.read(None, top_level_limit=10, top_level_skip_last_node=cursor)
 records = unwrap_paginated_records(page, cursor)
 ```
 
 A metadata read (`read_with_metadata`) is uniform across pages and needs no
 unwrapping.
+
+## Bulk imports and restoring revisions
+
+Upload serialized documents under resource filenames; all files use the database's
+type. The server creates the database if needed. Existing resources are replaced
+with a new history; if an import fails, earlier successful imports remain.
+
+```python
+database.create_resources({"alpha": '[1, 2]', "beta": '{"name": "example"}'})
+```
+
+Restore a whole resource as a new revision while checking the current head:
+
+```python
+result = resource.revert(1, expected_head=2, message="restore original")
+```
+
+The result is `{"revision": 3, "previousHead": 2}`. Revert preserves existing
+revisions and works for JSON and XML. A stale expected
+head raises `SirixServerError` with status 409. It appends a revision even when
+restoring the current head; inspect history before retrying an ambiguous network
+failure. Both operations also support async sessions with `await`.
 
 ## Running the tests
 
@@ -128,6 +150,16 @@ Docker Compose; they are skipped, not failed, when no server answers:
 ```bash
 bash test.sh
 python -m pytest --cov=pysirix --cov-config=.coveragerc -v
+```
+
+Mutation testing is a separate development task. Its dependency is excluded from
+ordinary CI and documentation installs. The configured mutmut 2 runner uses the
+server-free conformance tests:
+
+```bash
+python3 -m pip install -r requirements-dev.txt
+make mutate
+mutmut results
 ```
 
 # pysirix-shell

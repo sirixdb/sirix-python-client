@@ -319,6 +319,26 @@ class SyncClient:
             resp.raise_for_status()
         return resp.text
 
+    def create_resources(
+        self,
+        db_name: str,
+        db_type: DBType,
+        resources: Dict[str, Union[str, bytes]],
+        hash_type: str = "NONE",
+        use_dewey_ids: bool = False,
+    ) -> None:
+        """POST serialized documents as multipart files to ``/{database}``."""
+        params = {"hashType": hash_type}
+        if use_dewey_ids:
+            params["useDeweyIDs"] = "true"
+        files = [
+            ("files", (name, data, db_type.value))
+            for name, data in resources.items()
+        ]
+        resp = self.client.post(db_name, params=params, files=files)
+        with include_response_text_in_errors():
+            resp.raise_for_status()
+
     def read_resource(
         self,
         db_name: str,
@@ -370,7 +390,7 @@ class SyncClient:
         resp = self.client.get(
             f"{db_name}/{name}/history",
             params=build_history_params(revisions, start_revision, end_revision),
-            headers={"Accept": db_type.value},
+            headers={"Accept": "application/json"},
         )
         with include_response_text_in_errors():
             resp.raise_for_status()
@@ -399,11 +419,34 @@ class SyncClient:
         resp = self.client.get(
             f"{db_name}/{name}/pathSummary",
             params=params,
-            headers={"Accept": db_type.value},
+            headers={"Accept": "application/json"},
         )
         with include_response_text_in_errors():
             resp.raise_for_status()
         return resp.json()["pathSummary"]
+
+    def revert(
+        self,
+        db_name: str,
+        name: str,
+        target_revision: int,
+        expected_head: Optional[int] = None,
+        message: Optional[str] = None,
+    ) -> Dict[str, int]:
+        """POST a whole-resource restoration and return the committed revision."""
+        body: Dict[str, Union[int, str]] = {"targetRevision": target_revision}
+        if expected_head is not None:
+            body["expectedHead"] = expected_head
+        if message is not None:
+            body["message"] = message
+        resp = self.client.post(
+            f"{db_name}/{name}/revert",
+            json=body,
+            headers={"Accept": "application/json"},
+        )
+        with include_response_text_in_errors():
+            resp.raise_for_status()
+        return resp.json()
 
     def diff(
         self, db_name: str, name: str, params: Dict[str, str]

@@ -4,6 +4,10 @@ Conformance: endpoint coverage, response shapes and error reporting.
 The SirixDB 1.0 route table is the subject here: which endpoints exist, what they
 are called, and what a client is entitled to assume about their responses.
 """
+import json
+from email import policy
+from email.parser import BytesParser
+
 import httpx
 import pytest
 
@@ -108,14 +112,115 @@ def test_py083_async_path_summary():
     assert run_async(server, action) == []
 
 
-def test_no_revert_endpoint_is_exposed():
-    """
-    The SirixDB 1.0 server registers no `revert` route and `openapi.yaml` documents
-    none, so pysirix must not pretend to have one.
-    """
-    from pysirix.resource import Resource
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("db_type", [DBType.JSON, DBType.XML])
+@pytest.mark.parametrize("options,params", [
+    ({}, {"hashType": "NONE"}),
+    ({"hash_type": "ROLLING", "use_dewey_ids": True},
+     {"hashType": "ROLLING", "useDeweyIDs": "true"}),
+])
+def test_py042_bulk_create_uploads_named_documents(
+    make_mock_sirix, asynchronous, db_type, options, params
+):
+    """PY-042: OpenAPI multipart filenames name resources; part types select JSON/XML."""
+    documents = (
+        {"alpha": '[1]', "beta": b'{"b":2}'}
+        if db_type == DBType.JSON else
+        {"alpha": '<a/>', "beta": b'<b>2</b>'}
+    )
+    server = RecordingServer(status_code=201)
 
-    assert not hasattr(Resource, "revert")
+    async def action(sirix):
+        return await sirix.database("db", db_type).create_resources(documents, **options)
+
+    if asynchronous:
+        result = run_async(server, action)
+    else:
+        sirix = make_mock_sirix(server)
+        result = sirix.database("db", db_type).create_resources(documents, **options)
+        sirix.dispose()
+    assert result is None
+    request = server.only("POST", "/db")
+    assert dict(request.url.params) == params
+    message = BytesParser(policy=policy.default).parsebytes(
+        b"Content-Type: " + request.headers["content-type"].encode()
+        + b"\r\nMIME-Version: 1.0\r\n\r\n" + request.content
+    )
+    assert message.get_content_type() == "multipart/form-data"
+    assert [
+        (part.get_filename(), part.get_content_type(), part.get_payload(decode=True))
+        for part in message.iter_parts()
+    ] == [
+        ("alpha", db_type.value, documents["alpha"].encode()),
+        ("beta", db_type.value, documents["beta"]),
+    ]
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("db_type", [DBType.JSON, DBType.XML])
+@pytest.mark.parametrize("options,body", [
+    ({}, {"targetRevision": 1}),
+    ({"expected_head": 2, "message": "undo edit"},
+     {"targetRevision": 1, "expectedHead": 2, "message": "undo edit"}),
+    ({"expected_head": 0, "message": ""},
+     {"targetRevision": 1, "expectedHead": 0, "message": ""}),
+])
+def test_py085_revert_posts_the_json_contract(
+    make_mock_sirix, asynchronous, db_type, options, body
+):
+    """PY-085: OpenAPI defines a JSON body and revision result for both resource types."""
+    response = {"revision": 3, "previousHead": 2}
+    server = RecordingServer(status_code=201, json_body=response)
+
+    async def action(sirix):
+        return await sirix.database("db", db_type).resource("res").revert(1, **options)
+
+    if asynchronous:
+        result = run_async(server, action)
+    else:
+        sirix = make_mock_sirix(server)
+        result = sirix.database("db", db_type).resource("res").revert(1, **options)
+        sirix.dispose()
+    assert result == response
+    request = server.only("POST", "/db/res/revert")
+    assert json.loads(request.content) == body
+    assert request.headers["content-type"] == "application/json"
+    assert request.headers["accept"] == "application/json"
+    assert request.url.query == b""
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("operation,status", [
+    ("bulk", 400), ("bulk", 500), ("revert", 400), ("revert", 404),
+    ("revert", 409), ("revert", 410), ("revert", 500),
+])
+def test_creation_and_revert_propagate_server_errors(
+    make_mock_sirix, asynchronous, operation, status
+):
+    """OpenAPI errors must reach callers, including a stale revert head's 409."""
+    server = RecordingServer(status_code=status, json_body={
+        "statusCode": status, "message": "operation refused"
+    })
+
+    def call(sirix):
+        db = sirix.database("db", DBType.JSON)
+        return (db.create_resources({"a": "[]"}) if operation == "bulk"
+                else db.resource("res").revert(1))
+
+    async def action(sirix):
+        return await call(sirix)
+
+    with pytest.raises(SirixServerError) as exc:
+        if asynchronous:
+            run_async(server, action)
+        else:
+            sirix = make_mock_sirix(server)
+            try:
+                call(sirix)
+            finally:
+                sirix.dispose()
+    assert exc.value.response.status_code == status
+    assert "operation refused" in str(exc.value)
 
 
 # ------------------------------------------------------------------ PY-100..102

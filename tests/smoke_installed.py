@@ -78,7 +78,7 @@ def main() -> int:
             )
             cursor = keyed["value"][-1]["metadata"]["nodeKey"]
             second = pysirix.unwrap_paginated_records(
-                res.read(None, top_level_limit=1, start_node_key=cursor), cursor
+                res.read(None, top_level_limit=1, top_level_skip_last_node=cursor), cursor
             )
             if first == second or second != [{"n": 2}]:
                 return fail(f"pagination did not advance: {first} then {second}")
@@ -98,6 +98,17 @@ def main() -> int:
             print(f"query: {result}")
             if "3" not in str(result):
                 return fail(f"the query engine did not see three records: {result}")
+
+            if res.revert(1, expected_head=2, message="smoke: restore") != {
+                "revision": 3, "previousHead": 2
+            }:
+                return fail("revert did not append the expected revision")
+            if res.read(None) != [{"n": 1}, {"n": 2}]:
+                return fail("revert did not restore the original content")
+
+            db.create_resources({"bulk": "[1, 2]"})
+            if db.resource("bulk").read(None) != [1, 2]:
+                return fail("multipart creation did not import the document")
         finally:
             db.delete()
 

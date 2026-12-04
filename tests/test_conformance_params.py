@@ -55,7 +55,7 @@ def test_py001_metadata_values_are_the_servers_enum(mock_sirix, meta_type, expec
 def test_py002_pagination_cursor_is_start_node_key():
     """PY-002: the cursor goes out as startNodeKey, never lastTopLevelNodeKey."""
     params = Resource._build_read_params(
-        None, None, None, top_level_limit=10, start_node_key=5
+        None, None, None, top_level_limit=10, top_level_skip_last_node=5
     )
     assert params["startNodeKey"] == 5
     assert params["nextTopLevelNodes"] == 10
@@ -69,32 +69,39 @@ def test_py002_pagination_cursor_omitted_when_unset():
     assert "lastTopLevelNodeKey" not in params
 
 
-def test_py002_deprecated_cursor_alias_still_maps_to_start_node_key():
-    """PY-002: the old pysirix parameter name keeps working, on the new wire name."""
-    params = Resource._build_read_params(
-        None, None, None, top_level_limit=10, top_level_skip_last_node=7
-    )
-    assert params["startNodeKey"] == 7
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("metadata", [False, True])
+@pytest.mark.parametrize("cursor", [0, 5])
+def test_py002_pagination_cursor_reaches_the_wire(
+    make_mock_sirix, asynchronous, metadata, cursor
+):
+    """PY-002/PY-060: both public reads send the agreed cursor and other limits."""
+    server = RecordingServer()
 
-
-def test_py002_cursor_alias_conflict_is_rejected():
-    """PY-002: one wire parameter, so two names must not disagree silently."""
-    with pytest.raises(ValueError, match="same pagination"):
-        Resource._build_read_params(
-            None, None, None, start_node_key=5, top_level_skip_last_node=7
+    def read(sirix):
+        resource = sirix.database("db", DBType.JSON).resource("res")
+        call = resource.read_with_metadata if metadata else resource.read
+        return call(
+            None, top_level_limit=10, top_level_skip_last_node=cursor,
+            number_of_nodes=5, max_children=6, pretty_print=True,
         )
 
+    async def action(sirix):
+        return await read(sirix)
 
-def test_py002_pagination_cursor_reaches_the_wire(mock_sirix):
-    """PY-002: end to end, through the public read() API."""
-    server, sirix = mock_sirix
-    sirix.database("db", DBType.JSON).resource("res").read(
-        None, top_level_limit=2, start_node_key=11
-    )
-    sent = params_of(server.only("GET", "/db/res"))
-    assert sent.get_list("startNodeKey") == ["11"]
-    assert sent.get_list("nextTopLevelNodes") == ["2"]
-    assert "lastTopLevelNodeKey" not in sent
+    if asynchronous:
+        run_async(server, action)
+    else:
+        sirix = make_mock_sirix(server)
+        read(sirix)
+        sirix.dispose()
+    expected = {
+        "startNodeKey": str(cursor), "nextTopLevelNodes": "10",
+        "numberOfNodes": "5", "maxChildren": "6", "prettyPrint": "true",
+    }
+    if metadata:
+        expected["withMetaData"] = "true"
+    assert dict(server.only("GET", "/db/res").url.params) == expected
 
 
 def test_py003_no_hash_kind_parameter_is_ever_sent(mock_sirix):
@@ -413,25 +420,6 @@ def test_py041_commit_parameters_omitted_when_unset(mock_sirix):
     assert "commitTimestamp" not in sent
 
 
-def test_py042_bulk_create_is_not_exposed():
-    """
-    PY-042: the server's multipart bulk create answers 201 and creates nothing.
-
-    `CreateMultipleResources` delegates to `AbstractCreateHandler.handle`, which
-    returns early when the request has no `:resource` path parameter -- which a
-    `POST /{database}` never has -- so the upload branch never runs. A client method
-    that silently discards every uploaded resource is worse than no method, so there
-    is none to find.
-    """
-    from pysirix import Database
-    from pysirix.async_client import AsyncClient
-    from pysirix.sync_client import SyncClient
-
-    assert not hasattr(Database, "create_resources")
-    assert not hasattr(SyncClient, "create_resources")
-    assert not hasattr(AsyncClient, "create_resources")
-
-
 # ------------------------------------------------------------------ PY-050..052
 
 
@@ -488,7 +476,7 @@ def test_py060_read_parameter_names():
         None,
         2,
         top_level_limit=3,
-        start_node_key=4,
+        top_level_skip_last_node=4,
         number_of_nodes=5,
         max_children=6,
     ) == {
@@ -542,7 +530,7 @@ def test_py062_read_returns_the_body_unchanged(mock_sirix):
     server, sirix = mock_sirix
     server.json_body = {"value": [{"n": 2}]}
     assert sirix.database("db", DBType.JSON).resource("res").read(
-        None, top_level_limit=1, start_node_key=2
+        None, top_level_limit=1, top_level_skip_last_node=2
     ) == {"value": [{"n": 2}]}
 
 

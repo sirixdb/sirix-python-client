@@ -5,10 +5,11 @@ The conformance tests prove pysirix builds the request the server's published
 contract describes. These prove the server answers it -- the half a mock can never
 check. They are skipped rather than failed when no server is reachable, so a
 contributor without Docker still gets a meaningful run; CI starts one with
-``test.sh``, pinned to a released 1.0 image.
+``test.sh``, pinned to a fixed 1.0 server image digest.
 """
 import json
 import uuid
+import xml.etree.ElementTree as ET
 
 import httpx
 import pytest
@@ -128,28 +129,64 @@ def test_py084_logout_cannot_revoke_even_when_the_payload_is_reshaped(sirix):
     assert response.status_code == 500
 
 
-def test_py042_bulk_create_reports_success_and_creates_nothing(sirix):
-    """
-    PY-042: proof that the multipart bulk-create endpoint is a no-op.
-
-    It answers 201 and leaves the database empty, because
-    `AbstractCreateHandler.handle` returns early for a request without a `:resource`
-    path parameter and so never reaches its upload branch. That silent success is
-    why pysirix exposes no bulk create. If this test starts failing, the server has
-    been fixed.
-    """
-    db_name = unique_db_name()
-    db = sirix.database(db_name, DBType.JSON)
-    db.create()
+@pytest.mark.parametrize("db_type", [DBType.JSON, DBType.XML])
+def test_py042_bulk_create_imports_each_document(sirix, db_type):
+    """PY-042: current OpenAPI promises each multipart filename becomes a resource."""
+    db = sirix.database(unique_db_name(), db_type)
+    documents = (
+        {"alpha": "[1]", "beta": b'{"b":2}'} if db_type == DBType.JSON
+        else {"alpha": "<a>1</a>", "beta": b"<b>2</b>"}
+    )
+    db.create_resources(documents)
     try:
-        response = sirix._client.client.post(
-            db_name,
-            params={"hashType": "NONE"},
-            files=[("alpha", ("alpha", b"[1]", "application/json"))],
-        )
-        assert response.status_code == 201
-        assert db.get_database_info()["resources"] == []
-        assert db.resource("alpha").exists() is False
+        names = set(db.get_database_info()["resources"])
+        assert names == {"alpha", "beta"}
+        for name in documents:
+            assert db.resource(name).exists()
+        if db_type == DBType.JSON:
+            assert db.resource("alpha").read(None) == [1]
+            assert db.resource("beta").read(None) == {"b": 2}
+        else:
+            for name, tag, text in [("alpha", "a", "1"), ("beta", "b", "2")]:
+                document = db.resource(name).read(None).find(f".//{tag}")
+                assert document is not None
+                assert document.text == text
+    finally:
+        db.delete()
+
+
+@pytest.mark.parametrize("db_type", [DBType.JSON, DBType.XML])
+def test_py085_revert_restores_content_and_preserves_history(sirix, db_type):
+    """PY-085: restoring revision 1 appends revision 3 and retains revision 2."""
+    db = sirix.database(unique_db_name(), db_type)
+    db.create()
+    resource = db.resource("res")
+    resource.create({"original": 1} if db_type == DBType.JSON else "<root><original/></root>")
+
+    def read(revision=None):
+        value = resource.read(None, revision=revision)
+        return value if db_type == DBType.JSON else ET.tostring(value)
+
+    try:
+        original = read()
+        resource.update(1, {"added": 2} if db_type == DBType.JSON else "<added/>", Insert.CHILD)
+        edited = read()
+        assert edited != original
+        assert resource.revert(1, expected_head=2, message="restore original") == {
+            "revision": 3, "previousHead": 2
+        }
+        assert read() == original
+        assert read(2) == edited
+        history = resource.history()
+        assert len(history) == 3
+        assert history[0]["commitMessage"] == "restore original"
+        with pytest.raises(pysirix.SirixServerError) as exc:
+            resource.revert(1, expected_head=2)
+        assert exc.value.response.status_code == 409
+        assert len(resource.history()) == 3
+        assert resource.revert(3) == {"revision": 4, "previousHead": 3}
+        assert read() == original
+        assert isinstance(resource.path_summary(), list)
     finally:
         db.delete()
 
@@ -179,7 +216,7 @@ def test_py002_pagination_cursor_pages_through_top_level_records(sirix):
         cursor = None
         for _ in range(len(records) + 1):
             page = pysirix.unwrap_paginated_records(
-                res.read(None, top_level_limit=1, start_node_key=cursor), cursor
+                res.read(None, top_level_limit=1, top_level_skip_last_node=cursor), cursor
             )
             if not page:
                 break
@@ -189,7 +226,7 @@ def test_py002_pagination_cursor_pages_through_top_level_records(sirix):
                 None,
                 top_level_limit=1,
                 meta_type=MetadataType.KEY,
-                start_node_key=cursor,
+                top_level_skip_last_node=cursor,
             )
             cursor = keyed["value"][-1]["metadata"]["nodeKey"]
         else:  # pragma: no cover - only reached if paging never terminates
@@ -215,11 +252,11 @@ def test_py062_a_later_page_is_wrapped_and_page_one_is_not(sirix):
     res.create([{"n": 1}, {"n": 2}, {"n": 3}])
     try:
         assert res.read(None, top_level_limit=1) == [{"n": 1}]
-        assert res.read(None, top_level_limit=1, start_node_key=0) == [{"n": 1}]
-        assert res.read(None, top_level_limit=1, start_node_key=2) == {
+        assert res.read(None, top_level_limit=1, top_level_skip_last_node=0) == [{"n": 1}]
+        assert res.read(None, top_level_limit=1, top_level_skip_last_node=2) == {
             "value": [{"n": 2}]
         }
-        assert res.read(None, top_level_limit=2, start_node_key=2) == {
+        assert res.read(None, top_level_limit=2, top_level_skip_last_node=2) == {
             "value": [{"n": 2}, {"n": 3}]
         }
     finally:
@@ -237,7 +274,7 @@ def test_py062_metadata_pagination_is_uniform_across_pages(sirix):
             None, top_level_limit=1, meta_type=MetadataType.KEY
         )
         second = res.read_with_metadata(
-            None, top_level_limit=1, start_node_key=2, meta_type=MetadataType.KEY
+            None, top_level_limit=1, top_level_skip_last_node=2, meta_type=MetadataType.KEY
         )
         assert set(first) == set(second) == {"metadata", "value"}
         assert first["value"][0]["metadata"]["nodeKey"] == 2
@@ -254,7 +291,7 @@ def test_py002_old_cursor_name_is_not_a_fallback(resource):
     every request pysirix builds (the conformance tests) and never relied on
     here.
     """
-    page = resource.read(None, top_level_limit=1, start_node_key=0)
+    page = resource.read(None, top_level_limit=1, top_level_skip_last_node=0)
     assert page is not None
 
 

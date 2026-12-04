@@ -57,7 +57,7 @@ jobs:
       - name: install dependencies at the declared floor
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements-dev.txt
+          pip install -r requirements-all.txt
           pip install 'httpx==0.23.0'
           pip install -e . --no-deps
       - name: conformance tests
@@ -70,7 +70,7 @@ jobs:
 
   # The whole suite, including the end-to-end tests, against a real SirixDB.
   # The image is pinned: an untagged `sirixdb/sirix` tests whatever happens to be
-  # on Docker Hub that day rather than a release this client was verified against.
+  # on Docker Hub that day rather than a fixed server build.
   integration:
     name: integration (py${{ matrix.python-version }})
     runs-on: ubuntu-latest

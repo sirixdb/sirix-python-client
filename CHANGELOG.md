@@ -16,14 +16,6 @@ requirement ID below is stated there and covered by a test named after it.
 
 ### Fixed — API drift against the 1.0 server
 
-* **The pagination cursor has a name that says what it is** (PY-002). The wire
-  parameter had already been corrected to `startNodeKey` on `master` (#33,
-  unreleased), but the only way to pass it was still `top_level_skip_last_node`,
-  which describes neither the parameter nor what it does. `start_node_key` is now
-  the argument, `top_level_skip_last_node` a deprecated alias, and passing both
-  with different values raises `ValueError` rather than letting one silently win.
-  An end-to-end test pages through a whole resource, which is the check whose
-  absence let the original misspelling ship.
 * **Metadata reads send `withMetaData`** (PY-001), the name the server reads.
 * **The dead `hashKind` parameter is gone** (PY-003). It never existed in the
   REST API — it is a Java builder method name — so it was always ignored.
@@ -66,11 +58,15 @@ requirement ID below is stated there and covered by a test named after it.
 * `history(revisions=…)` and `history(start_revision=…, end_revision=…)` (PY-014),
   the server's two pagination forms, with a client-side error for mixing them.
 * `read()`/`read_with_metadata()` take `numberOfNodes`, `maxChildren`,
-  `prettyPrint` and `start_node_key` (PY-060).
+  and `prettyPrint` (PY-060).
 * `commitMessage`/`commitTimestamp` on resource creation and updates (PY-041,
   PY-052), and on queries (PY-070).
 * `plan`/`planStage` on `Sirix.query()` (PY-071), validated against the server's
   stage enum.
+* `Database.create_resources()` uploads serialized JSON or XML documents via
+  multipart `POST /{database}`, with hash and DeweyID options (PY-042).
+* `Resource.revert()` restores a whole JSON or XML resource as a new revision,
+  with optional expected-head checking and commit message (PY-085).
 * `Resource.path_summary()` for `GET /{database}/{resource}/pathSummary` (PY-083),
   and the `PathSummaryNode` type (PY-102).
 * `Sirix.health()`, `Sirix.metrics()` and `Sirix.openapi()` for the three
@@ -95,16 +91,9 @@ requirement ID below is stated there and covered by a test named after it.
 
 ### Not added, on purpose
 
-Two endpoints in the server's route table cannot be used, so this client exposes
-no method for them; `CONFORMANCE.md` PY-042 and PY-084 record the cause, and a
-test asserts each method's absence so the decision is visible rather than
-forgotten.
-
-* **`POST /{database}` multipart bulk create** answers `201` and creates nothing.
-* **`POST /logout`** rejects the payload its own specification documents, and
-  cannot revoke even when the payload is reshaped.
-
-There is no `revert` method: the 1.0 server registers no such route.
+`POST /logout` rejects the payload its own specification documents, and cannot
+revoke even when the payload is reshaped. `CONFORMANCE.md` PY-084 records the
+cause; `dispose()` stops the local refresh timer.
 
 ### Infrastructure
 
@@ -112,8 +101,8 @@ There is no `revert` method: the 1.0 server registers no such route.
   match `v*` — tagging `v1.0.0` previously ran neither the tests nor the publish.
 * `actions/checkout@v4` and `actions/setup-python@v5`; the Python matrix covers
   3.9 through 3.13.
-* The test server image is pinned to a released 1.0 tag instead of tracking
-  whatever `sirixdb/sirix:latest` is that day.
+* The test server image is pinned by digest to the 2026-12-04 1.0 development
+  build, which includes multipart imports and whole-resource revert.
 * PyPI publishing uses Trusted Publishing rather than a stored API token, and the
   built distributions are checked with `twine check` before upload.
 * `.readthedocs.yml` is a v2 configuration; the docs build with warnings treated
@@ -124,3 +113,5 @@ There is no `revert` method: the 1.0 server registers no such route.
   shows up before a user finds it.
 * Mutation testing is configured (`setup.cfg`, `[mutmut]`) over the modules the
   wire contract depends on, with the server-free conformance suite as the runner.
+  Install `requirements-dev.txt` and run `make mutate`; mutation tooling is
+  excluded from ordinary CI and documentation dependencies.

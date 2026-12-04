@@ -2,4 +2,9 @@
 # docs tools. Ranges rather than pins, so the suite keeps testing pysirix against
 # the httpx releases its users actually have; setup.py declares the same floor.
 -r requirements.txt
--r requirements-dev.txt
+pytest>=7.4
+pytest-asyncio>=0.21
+pytest-cov>=4.1
+coverage>=7.3
+Sphinx>=7.2
+sphinx-rtd-theme>=2.0

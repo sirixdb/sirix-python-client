@@ -17,9 +17,7 @@ class Auth:
     started with ``auth.mode=none`` answers ``POST /token`` with a principal that
     carries neither ``expires_in`` nor ``refresh_token`` nor ``token_type``, and
     authentication has to succeed against such a server too, so only
-    ``access_token`` is relied upon -- and a server that sends nothing usable at
-    all simply leaves the client unauthenticated, which is exactly right when
-    authentication is disabled.
+    ``access_token`` is required. Credentialless sessions skip token acquisition.
     """
 
     def __init__(
@@ -151,9 +149,7 @@ class Auth:
         which is what the server's JWT handler expects.
         """
         self._token_data = {k.replace("-", "_"): v for k, v in resp.json().items()}
-        access_token = self._token_data.get("access_token")
-        if access_token is None:
-            return
+        access_token = self._token_data["access_token"]
         token_type = self._token_data.get("token_type") or "Bearer"
         self._client.headers["Authorization"] = f"{token_type} {access_token}"
 
@@ -167,10 +163,14 @@ class Auth:
         if expires_in is None or self._token_data.get("refresh_token") is None:
             return None
         try:
-            delay = float(expires_in) - REFRESH_LEEWAY_SECONDS
+            lifetime = float(expires_in)
         except (TypeError, ValueError):
             return None
-        return delay if delay > 0 else None
+        if lifetime > REFRESH_LEEWAY_SECONDS:
+            return lifetime - REFRESH_LEEWAY_SECONDS
+        if lifetime > 0:
+            return lifetime / 2
+        return None
 
     async def _sleep_then_refresh(self):
         """

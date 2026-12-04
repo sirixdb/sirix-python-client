@@ -77,19 +77,21 @@ def test_py091_no_refresh_is_scheduled_without_a_refresh_token(make_mock_sirix):
     assert sirix._auth._timer is None
 
 
-def test_py091_already_elapsed_expiry_schedules_nothing(make_mock_sirix):
-    """PY-091: an expiry inside the refresh leeway must not schedule a negative wait."""
+@pytest.mark.parametrize("expiry", [0, -1])
+def test_py091_already_elapsed_expiry_schedules_nothing(make_mock_sirix, expiry):
+    """PY-091: an elapsed expiry must not schedule a refresh loop."""
     server = RecordingServer(
-        token={"access_token": "a", "refresh_token": "r", "expires_in": 1}
+        token={"access_token": "a", "refresh_token": "r", "expires_in": expiry}
     )
     sirix = make_mock_sirix(server)
     assert sirix._auth._timer is None
 
 
-def test_py091_unparsable_expiry_schedules_nothing(make_mock_sirix):
+@pytest.mark.parametrize("expiry", ["soon", "nan"])
+def test_py091_unparsable_expiry_schedules_nothing(make_mock_sirix, expiry):
     """PY-091: a passthrough field is whatever Keycloak sent; it may not be a number."""
     server = RecordingServer(
-        token={"access_token": "a", "refresh_token": "r", "expires_in": "soon"}
+        token={"access_token": "a", "refresh_token": "r", "expires_in": expiry}
     )
     sirix = make_mock_sirix(server)
     assert sirix._auth._timer is None
@@ -121,17 +123,41 @@ def test_py092_token_type_is_honoured_when_given(make_mock_sirix):
     assert server.sent("GET", "/")[0].headers["Authorization"] == "DPoP access"
 
 
-def test_py092_no_access_token_leaves_the_client_unauthenticated(make_mock_sirix):
-    """
-    PY-092: with no access token there is no header to set.
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_py090_missing_access_token_fails_authentication(make_mock_sirix, asynchronous):
+    """PY-090: access_token is required; an empty response is no successful login."""
+    server = RecordingServer(token={})
 
-    An `auth.mode=none` server needs no Authorization header at all, so this is a
-    working session rather than an error.
-    """
-    server = RecordingServer(token={}, json_body={"databases": []})
-    sirix = make_mock_sirix(server)
-    sirix.get_info()
-    assert "Authorization" not in server.sent("GET", "/")[0].headers
+    async def action(sirix):
+        pytest.fail("authentication must fail before returning a session")
+
+    with pytest.raises(KeyError, match="access_token"):
+        if asynchronous:
+            run_async(server, action)
+        else:
+            make_mock_sirix(server)
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_py090_missing_access_token_fails_refresh(make_mock_sirix, asynchronous):
+    """PY-090: refresh responses require the same access token as initial responses."""
+    server = RecordingServer(token={"access_token": "a", "refresh_token": "r"})
+
+    async def action(sirix):
+        server.token = {}
+        await sirix._auth._async_refresh()
+
+    if asynchronous:
+        with pytest.raises(KeyError, match="access_token"):
+            run_async(server, action)
+    else:
+        sirix = make_mock_sirix(server)
+        server.token = {}
+        with pytest.raises(KeyError, match="access_token"):
+            sirix._auth._refresh()
+        sirix.dispose()
+    assert len(server.sent("POST", "/token")) == 2
 
 
 # ------------------------------------------------------------------ PY-093..094
@@ -270,20 +296,51 @@ def test_py137_refresh_is_scheduled_one_leeway_before_expiry(make_mock_sirix):
     sirix.dispose()
 
 
-def test_py137_expiry_equal_to_the_leeway_schedules_nothing(make_mock_sirix):
-    """
-    PY-137: the boundary. A delay of exactly zero is not worth a thread -- and a
-    negative one would fire immediately, hammering the token endpoint.
-    """
-    server = RecordingServer(
-        token={
-            "access_token": "a",
-            "refresh_token": "r",
-            "expires_in": REFRESH_LEEWAY_SECONDS,
-        }
-    )
+@pytest.mark.parametrize("expiry", [1, REFRESH_LEEWAY_SECONDS])
+@pytest.mark.parametrize("refresh", [False, True])
+def test_py137_short_lifetime_refreshes_before_expiry(make_mock_sirix, expiry, refresh):
+    """PY-137: even a one-second token needs a positive wait shorter than its lifetime."""
+    token = {"access_token": "a", "refresh_token": "r", "expires_in": expiry}
+    server = RecordingServer(token=token if not refresh else KEYCLOAK_TOKEN)
     sirix = make_mock_sirix(server)
-    assert sirix._auth._timer is None
+    try:
+        if refresh:
+            sirix.dispose()
+            server.token = token
+            sirix._auth._refresh()
+        assert sirix._auth._timer is not None
+        assert 0 < sirix._auth._timer.interval < expiry
+    finally:
+        sirix.dispose()
+
+
+@pytest.mark.parametrize("expiry", [1, REFRESH_LEEWAY_SECONDS])
+@pytest.mark.parametrize("refresh", [False, True])
+def test_py137_async_short_lifetime_refreshes_before_expiry(monkeypatch, expiry, refresh):
+    """PY-137: async initial and renewed short-lived tokens also wait before expiry."""
+    import asyncio
+    import pysirix.auth as auth_module
+
+    slept = []
+
+    async def wait(delay):
+        slept.append(delay)
+        await asyncio.Future()
+
+    monkeypatch.setattr(auth_module, "sleep", wait)
+    token = {"access_token": "a", "refresh_token": "r", "expires_in": expiry}
+    server = RecordingServer(token=token if not refresh else KEYCLOAK_TOKEN)
+
+    async def action(sirix):
+        if refresh:
+            sirix.dispose()
+            server.token = token
+            await sirix._auth._async_refresh()
+        await asyncio.sleep(0)
+        assert len(slept) == 1
+        assert 0 < slept[0] < expiry
+
+    run_async(server, action)
 
 
 def test_py137_one_second_past_the_leeway_does_schedule(make_mock_sirix):
