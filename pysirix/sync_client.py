@@ -332,7 +332,11 @@ class SyncClient:
         if use_dewey_ids:
             params["useDeweyIDs"] = "true"
         files = [
-            ("files", (name, data, db_type.value))
+            ("files", (
+                name,
+                data.encode("utf-8") if isinstance(data, str) else data,
+                db_type.value,
+            ))
             for name, data in resources.items()
         ]
         resp = self.client.post(db_name, params=params, files=files)

@@ -21,7 +21,8 @@ jobs:
   # server and runs on every supported Python in seconds.
   conformance:
     name: conformance (py${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # Python 3.9 has no setup-python build for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -73,7 +74,8 @@ jobs:
   # on Docker Hub that day rather than a fixed server build.
   integration:
     name: integration (py${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # Keep the Python 3.9 matrix entry on a supported runner.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:

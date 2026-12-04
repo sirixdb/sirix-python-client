@@ -7,12 +7,8 @@ second, independent client session ("independent reopen"). Metadata only carries
 ``descendantCount`` when the resource stores node hashes, so their absence/presence is the
 persisted setting: absent for ``NONE``, present for ``ROLLING`` and ``POSTORDER``.
 
-The *value* of ``descendantCount`` is only maintained by the ``ROLLING`` kind. The
-server's postorder hashing path recomputes hashes without touching descendant counts
-(``AbstractNodeHashing.postorderAdd`` never calls ``setAddDescendants``, unlike the
-rolling path), so a ``POSTORDER`` resource reports ``descendantCount: 0`` on its
-ancestors. That asymmetry is the server's, not the client's, and these tests record it
-rather than assert it away.
+For both hashing kinds, the root object in ``PAYLOAD`` has three descendants:
+the named array and its two number nodes (the field name is fused with the array).
 """
 import uuid
 
@@ -30,14 +26,10 @@ def unique_db_name() -> str:
     return "hashtype_" + uuid.uuid4().hex[:12]
 
 
-#: ``descendantCount`` as each hash kind actually maintains it, for ``PAYLOAD``.
-DESCENDANT_COUNT = {"ROLLING": 3, "POSTORDER": 0}
-
-
-def assert_hashes_stored(metadata: dict, expected: bool, hash_type: str = "ROLLING"):
+def assert_hashes_stored(metadata: dict, expected: bool):
     if expected:
         assert isinstance(metadata["hash"], str) and len(metadata["hash"]) == 16
-        assert metadata["descendantCount"] == DESCENDANT_COUNT[hash_type]
+        assert metadata["descendantCount"] == 3
     else:
         assert "hash" not in metadata
         assert "descendantCount" not in metadata
@@ -75,9 +67,7 @@ def sync_create_and_reopen(db_name: str, **create_kwargs) -> dict:
 )
 def test_sync_persisted_hash_type(create_kwargs, hashes_stored):
     metadata = sync_create_and_reopen(unique_db_name(), **create_kwargs)
-    assert_hashes_stored(
-        metadata, hashes_stored, create_kwargs.get("hash_type", "ROLLING")
-    )
+    assert_hashes_stored(metadata, hashes_stored)
 
 
 @pytest.mark.asyncio
@@ -103,9 +93,7 @@ async def test_async_persisted_hash_type(create_kwargs, hashes_stored):
     reopen = await pysirix.sirix_async("admin", "admin", reopen_client)
     try:
         resp = await reopen.database(db_name, DBType.JSON).resource("res").read_with_metadata(1, 1)
-        assert_hashes_stored(
-            resp["metadata"], hashes_stored, create_kwargs.get("hash_type", "ROLLING")
-        )
+        assert_hashes_stored(resp["metadata"], hashes_stored)
     finally:
         await reopen.database(db_name, DBType.JSON).delete()
         await reopen_client.aclose()

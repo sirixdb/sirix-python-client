@@ -124,9 +124,9 @@ def test_py042_bulk_create_uploads_named_documents(
 ):
     """PY-042: OpenAPI multipart filenames name resources; part types select JSON/XML."""
     documents = (
-        {"alpha": '[1]', "beta": b'{"b":2}'}
+        {"alpha": '["café"]', "beta": b'{"b":2}'}
         if db_type == DBType.JSON else
-        {"alpha": '<a/>', "beta": b'<b>2</b>'}
+        {"alpha": '<a>café</a>', "beta": b'<b>2</b>'}
     )
     server = RecordingServer(status_code=201)
 
@@ -151,7 +151,8 @@ def test_py042_bulk_create_uploads_named_documents(
         (part.get_filename(), part.get_content_type(), part.get_payload(decode=True))
         for part in message.iter_parts()
     ] == [
-        ("alpha", db_type.value, documents["alpha"].encode()),
+        ("alpha", db_type.value,
+         b'["caf\xc3\xa9"]' if db_type == DBType.JSON else b'<a>caf\xc3\xa9</a>'),
         ("beta", db_type.value, documents["beta"]),
     ]
 
