@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 
 import httpx
 import pytest
+import yaml
 
 import pysirix
 from pysirix import DBType, Insert, MetadataType, NodeType
@@ -69,11 +70,15 @@ def test_py082_openapi_is_the_served_contract(sirix):
     This is the one test that can notice the oracle itself moving: the spec pysirix
     was written against is the one this endpoint returns.
     """
-    spec = sirix.openapi()
-    assert spec.startswith("# SirixDB REST API") or spec.lstrip().startswith("openapi:")
-    assert "openapi: 3.1" in spec
-    # The parameter names this client depends on, as the server publishes them.
-    for name in (
+    spec = yaml.safe_load(sirix.openapi())
+    assert spec["openapi"].split(".")[:2] == ["3", "1"]
+    parameters = list(spec["components"]["parameters"].values())
+    for path in spec["paths"].values():
+        parameters.extend(path.get("parameters", []))
+        for method in ("get", "put", "post", "delete", "options", "head", "patch", "trace"):
+            parameters.extend(path.get(method, {}).get("parameters", []))
+    names = {parameter["name"] for parameter in parameters if "name" in parameter}
+    assert {
         "startNodeKey",
         "withMetaData",
         "nextTopLevelNodes",
@@ -83,11 +88,8 @@ def test_py082_openapi_is_the_served_contract(sirix):
         "commitMessage",
         "commitTimestamp",
         "hashType",
-    ):
-        assert f"name: {name}" in spec, name
-    # And the names it must never send.
-    assert "lastTopLevelNodeKey" not in spec
-    assert "hashKind" not in spec
+    } <= names
+    assert {"lastTopLevelNodeKey", "hashKind"}.isdisjoint(names)
 
 
 def test_py083_path_summary(resource):
