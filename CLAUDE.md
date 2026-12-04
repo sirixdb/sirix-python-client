@@ -15,7 +15,7 @@ pip install -r requirements-all.txt
 # Install in development mode
 pip install -e .
 
-# Run tests (requires Docker services running)
+# Run tests (integration tests need Docker services)
 python -m pytest --cov=pysirix --cov-config=.coveragerc -v -s
 
 # Run a single test file
@@ -33,7 +33,7 @@ cd docs && make html
 
 ## Test Infrastructure
 
-Tests require Docker Compose services (Keycloak for auth, SirixDB server):
+Integration tests use Docker Compose services (Keycloak for auth, SirixDB server):
 - `tests/resources/docker-compose.yml` - Service definitions
 - Keycloak runs on port 8080
 - SirixDB runs on port 9443
@@ -66,11 +66,11 @@ The library provides identical interfaces for sync and async code:
 ### CLI Shell
 - Entry point: `pysirix` command (configured in setup.py)
 - Implementation: `pysirix/shell/sirixsh.py`
-- Config file: `~/.pysirix-shell/config.json`
+- Config file: `~/pysirix-shell/config.json`
 
 ## Conventions
 
 - Python 3.9+ required
-- Uses httpx (0.21-0.24) for HTTP client
+- Uses httpx (>= 0.23) for HTTP client
 - Conventional commits: `feat:`, `fix:`, etc.
 - Test files mirror source structure: `test_sirix_sync.py`, `test_sirix_async.py`, etc.

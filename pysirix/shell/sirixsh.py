@@ -105,13 +105,13 @@ def diff_parser():
         "-s",
         "--start-revision",
         required=True,
-        help="Revision number, or timestamp, to begin reading from.",
+        help="Revision number to diff from. The diff endpoint takes revision numbers only.",
     )
     parser.add_argument(
         "-e",
         "--end-revision",
         required=True,
-        help="Revision number, or timestamp, to read from last.",
+        help="Revision number to diff to. The diff endpoint takes revision numbers only.",
     )
     parser.add_argument(
         "-n",
@@ -658,6 +658,10 @@ class SirixShell(cmd.Cmd):
             result = self.resource.diff(start_rev, end_rev, nodekey, depth)
             print(json.dumps(result, indent=2))
             self.last_result = result
+        except ValueError as e:
+            # The diff endpoint takes revision numbers only, so a timestamp is
+            # rejected before the request goes out.
+            print(f"Error: {e}")
         except SirixServerError as e:
             print(e)
 

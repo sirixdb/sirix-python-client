@@ -3,12 +3,21 @@ from threading import Timer
 
 import httpx
 
-from typing import Union, Awaitable
+from typing import Union, Awaitable, Optional
+
+#: Seconds before expiry at which the access token is refreshed.
+REFRESH_LEEWAY_SECONDS = 10
 
 
 class Auth:
     """
     This class handles authentication for server access.
+
+    The token response is treated as a bag of optional fields. A SirixDB server
+    started with ``auth.mode=none`` answers ``POST /token`` with a principal that
+    carries neither ``expires_in`` nor ``refresh_token`` nor ``token_type``, and
+    authentication has to succeed against such a server too, so only
+    ``access_token`` is required. Credentialless sessions skip token acquisition.
     """
 
     def __init__(
@@ -29,12 +38,14 @@ class Auth:
         self._password = password
         self._asynchronous = asynchronous
         self._client = client
-        self._refresh_check = True
+        self._token_data = {}
+        self._timer = None
 
     def authenticate(self) -> Union[None, Awaitable[None]]:
         """
         Initial authentication for server access, using username and password.
-        Access tokens are renewed in the background.
+        Access tokens are renewed in the background, when the server issued a
+        token that expires.
         """
         if self._asynchronous:
             return self._async_authenticate()
@@ -43,22 +54,28 @@ class Auth:
 
     def dispose(self):
         """
-        Remove the authentication timer.
+        Remove the authentication timer, if one was scheduled.
+
+        A server that issues no expiry (``auth.mode=none``) schedules no refresh,
+        so disposal has to be a no-op in that case rather than an error.
         """
-        self._timer.cancel()
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    @property
+    def token_data(self) -> dict:
+        """
+        The token response, verbatim, with ``-`` replaced by ``_`` in the field
+        names. Empty until :py:meth:`authenticate` has run.
+        """
+        return self._token_data
 
     def _authenticate(self):
         """
         Initial authentication, for synchronous, threaded applications.
         """
-        resp = self._client.post(
-            "/token",
-            json={
-                "username": self._username,
-                "password": self._password,
-                "grant_type": "password",
-            },
-        )
+        resp = self._client.post("/token", json=self._credentials())
         resp.raise_for_status()
         self._handle_data(resp)
 
@@ -66,68 +83,103 @@ class Auth:
         """
         Initial authentication, for asynchronous applications.
         """
-        resp = await self._client.post(
-            "/token",
-            json={
-                "username": self._username,
-                "password": self._password,
-                "grant_type": "password",
-            },
-        )
+        resp = await self._client.post("/token", json=self._credentials())
         resp.raise_for_status()
         await self._async_handle_data(resp)
+
+    def _credentials(self) -> dict:
+        return {
+            "username": self._username,
+            "password": self._password,
+            "grant_type": "password",
+        }
 
     def _refresh(self):
         """
         Refresh the access token, using the refresh token. For synchronous, threaded applications.
         """
-        resp = self._client.post(
-            "/token", json={"refresh_token": self._token_data['refresh_token']}
-        )
+        refresh_token = self._token_data.get("refresh_token")
+        if refresh_token is None:
+            return
+        resp = self._client.post("/token", json={"refresh_token": refresh_token})
         self._handle_data(resp)
 
     async def _async_refresh(self):
         """
         Refresh the access token, using the refresh token. For asynchronous applications.
         """
-        resp = await self._client.post(
-            "/token", json={"refresh_token": self._token_data['refresh_token']}
-        )
+        refresh_token = self._token_data.get("refresh_token")
+        if refresh_token is None:
+            return
+        resp = await self._client.post("/token", json={"refresh_token": refresh_token})
         await self._async_handle_data(resp)
 
     def _handle_data(self, resp):
         """
-        Parse token data, and set a ``threading.Timer`` to refresh the access token again before it expires.
+        Parse token data, and set a ``threading.Timer`` to refresh the access token
+        again before it expires, if the server said when it expires.
 
         :param resp: the ``httpx.Response`` object.
         """
-        data = {k.replace("-", "_"): v for k, v in resp.json().items()}
-        self._token_data = data
-        self._client.headers[
-            "Authorization"
-        ] = f"{self._token_data['token_type']} {self._token_data['access_token']}"
-        self._timer = Timer(self._token_data['expires_in'] - 10, self._refresh)
+        self._store_token(resp)
+        delay = self._refresh_delay()
+        if delay is None:
+            return
+        self._timer = Timer(delay, self._refresh)
         self._timer.daemon = True
         self._timer.start()
 
     async def _async_handle_data(self, resp):
         """
-        Parse token data, and create an asynchronous task to refresh the access token again before it expires.
+        Parse token data, and create an asynchronous task to refresh the access
+        token again before it expires, if the server said when it expires.
 
         :param resp: the ``httpx.Response`` object.
         """
-        data = {k.replace("-", "_"): v for k, v in resp.json().items()}
-        self._token_data = data
-        self._client.headers[
-            "Authorization"
-        ] = f"{self._token_data['token_type']} {self._token_data['access_token']}"
+        self._store_token(resp)
+        if self._refresh_delay() is None:
+            return
         self._timer = ensure_future(self._sleep_then_refresh())
+
+    def _store_token(self, resp) -> None:
+        """
+        Record the token response and set the ``Authorization`` header from it.
+
+        Only ``access_token`` is required; ``token_type`` defaults to ``Bearer``,
+        which is what the server's JWT handler expects.
+        """
+        self._token_data = {k.replace("-", "_"): v for k, v in resp.json().items()}
+        access_token = self._token_data["access_token"]
+        token_type = self._token_data.get("token_type") or "Bearer"
+        self._client.headers["Authorization"] = f"{token_type} {access_token}"
+
+    def _refresh_delay(self) -> Optional[float]:
+        """
+        How long to wait before refreshing, or ``None`` when no refresh is possible:
+        the server issued no expiry, no refresh token, or an expiry that has already
+        elapsed.
+        """
+        expires_in = self._token_data.get("expires_in")
+        if expires_in is None or self._token_data.get("refresh_token") is None:
+            return None
+        try:
+            lifetime = float(expires_in)
+        except (TypeError, ValueError):
+            return None
+        if lifetime > REFRESH_LEEWAY_SECONDS:
+            return lifetime - REFRESH_LEEWAY_SECONDS
+        if lifetime > 0:
+            return lifetime / 2
+        return None
 
     async def _sleep_then_refresh(self):
         """
         Helper function for :py:func:`_async_handle_data`.
         This method sleeps, then calls :py:func:`_async_refresh`
-        10 seconds before the access token is set to expire.
+        shortly before the access token is set to expire.
         """
-        await sleep(self._token_data['expires_in'] - 10)
+        delay = self._refresh_delay()
+        if delay is None:
+            return
+        await sleep(delay)
         await self._async_refresh()

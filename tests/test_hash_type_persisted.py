@@ -6,6 +6,9 @@ Each test creates a resource with one client session and then re-reads its metad
 second, independent client session ("independent reopen"). Metadata only carries ``hash`` and
 ``descendantCount`` when the resource stores node hashes, so their absence/presence is the
 persisted setting: absent for ``NONE``, present for ``ROLLING`` and ``POSTORDER``.
+
+For both hashing kinds, the root object in ``PAYLOAD`` has three descendants:
+the named array and its two number nodes (the field name is fused with the array).
 """
 import uuid
 

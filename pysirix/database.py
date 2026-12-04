@@ -42,6 +42,27 @@ class Database:
         """
         return self._client.create_database(self.database_name, self.database_type)
 
+    def create_resources(
+        self,
+        resources: Dict[str, Union[str, bytes]],
+        hash_type: str = "NONE",
+        use_dewey_ids: bool = False,
+    ) -> Union[None, Awaitable[None]]:
+        """
+        Bulk-create resources with a multipart upload, creating the database if needed.
+
+        :param resources: resource filenames mapped to serialized JSON or XML
+                documents (strings or bytes), all matching this database's type.
+        :param hash_type: ``NONE`` (default), ``ROLLING`` or ``POSTORDER``.
+        :param use_dewey_ids: whether to store DeweyIDs.
+
+        Existing resource names are replaced with a new history. Imports are
+        ordered; if one fails, earlier successful imports remain.
+        """
+        return self._client.create_resources(
+            self.database_name, self.database_type, resources, hash_type, use_dewey_ids
+        )
+
     def get_database_info(self) -> Union[Awaitable[Dict], Dict]:
         """
         Get information about the resources of this database.

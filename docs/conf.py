@@ -14,6 +14,8 @@
 # import sys
 # sys.path.insert(0, os.path.abspath('.'))
 import os
+import pathlib
+import re
 import sys
 
 sys.path.insert(0, os.path.abspath('../'))
@@ -21,12 +23,17 @@ sys.path.insert(0, os.path.abspath('../'))
 # -- Project information -----------------------------------------------------
 
 project = 'PySirix'
-copyright = '2019, Moshe Uminer'
+copyright = '2019-2026, Moshe Uminer and the SirixDB contributors'
 author = 'Moshe Uminer'
 master_doc = 'index'
 
-# The full version, including alpha/beta/rc tags
-release = '0.5.1'
+# The full version, read from the package so it cannot drift from the release.
+release = re.search(
+    r'^__version__ = "([^"]+)"',
+    (pathlib.Path(__file__).parent.parent / "pysirix" / "__init__.py").read_text(),
+    re.MULTILINE,
+).group(1)
+version = release
 
 
 # -- General configuration ---------------------------------------------------
@@ -44,7 +51,10 @@ templates_path = ['_templates']
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
 # This pattern also affects html_static_path and html_extra_path.
-exclude_patterns = []
+exclude_patterns = ['_build']
+
+# Unresolved cross-references do not emit warnings in this configuration.
+nitpicky = False
 
 def skip(app, what, name, obj, would_skip, options):
     if name == "__init__":
@@ -61,7 +71,5 @@ def setup(app):
 #
 html_theme = "sphinx_rtd_theme"
 
-# Add any paths that contain custom static files (such as style sheets) here,
-# relative to this directory. They are copied after the builtin static files,
-# so a file named "default.css" will overwrite the builtin "default.css".
-html_static_path = ['_static']
+# No custom static files; naming a directory that does not exist is a build warning.
+html_static_path = []

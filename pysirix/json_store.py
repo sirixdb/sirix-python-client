@@ -358,7 +358,7 @@ class JsonStoreBase(ABC):
         """
         query = (
             f"let $obj := sdb:select-item(jn:doc('{self.db_name}','{self.name}'),{node_key})"
-            f" let $update := {stringify(fields)}"
+            f" let $fields := {stringify(fields)}"
             f" for $i in $fields return delete json $obj.$i"
         )
         return self._client.post_query({"query": query})
@@ -402,11 +402,17 @@ class JsonStoreBase(ABC):
     ):
         """
 
-        :param node_key: the nodeKey of the record to read
+        :param node_key: the nodeKey of the record to read, or ``None`` for the whole store.
         :param revision: the revision to search, defaults to latest. May be an integer or a ``datetime`` instance
         :return:
         """
-        params = {"nodeId": node_key}
+        params = {}
+        if node_key is not None:
+            # httpx renders None as an empty value, so a `None` node key would go out
+            # as `nodeId=`. The server happens to read that as "no node key" today,
+            # because it parses the value with `toLongOrNull`; a stricter parse would
+            # make it a 400. A parameter that was not asked for is not sent.
+            params["nodeId"] = node_key
         if revision:
             parse_revision(revision, params)
         return self._client.read_resource(self.db_name, self.db_type, self.name, params)
