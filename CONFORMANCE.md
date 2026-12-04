@@ -22,7 +22,7 @@ internal structure.
 |---|---|
 | PY-001 | Metadata-wrapped reads send the parameter named `withMetaData`. The server reads exactly this name (`JsonGet.kt`); Vert.x query-parameter lookup is case-sensitive. |
 | PY-002 | Top-level pagination sends its cursor as `startNodeKey`. The name `lastTopLevelNodeKey` must never appear on the wire: the server removed it in `cd6803efe` and now rejects it. |
-| PY-003 | No `hashKind` parameter is ever sent. The server has no such parameter (39 `queryParam` names, none of them `hashKind`); `hashKind` is a Java builder method name, not a REST name. |
+| PY-003 | No `hashKind` parameter is ever sent. `hashKind` is a Java builder method name, not a REST parameter. |
 | PY-004 | `useDeweyIDs` is sent only when DeweyIDs are requested, as the string `true`. |
 
 ## 2. Revision selection
@@ -93,7 +93,6 @@ The server treats some parameters as "present or absent", not "true or false".
 | PY-082 | `GET /openapi.yaml` is reachable without authentication and returns the served specification as text. |
 | PY-083 | `GET /{database}/{resource}/pathSummary` is exposed, with the optional `revision` parameter. |
 | PY-084 | `POST /logout` is **not exposed**. It cannot succeed with the payload its own specification documents: it decodes the body with Vert.x `UserConverter`, which wants a serialized `User` (`{"principal": ..., "attributes": ...}`) rather than the bare principal `POST /token` returns, and it then asks `OAuth2Auth.revoke` for the token types `access-token`/`refresh-token`, looking them up under those exact keys in a principal that spells them `access_token`/`refresh_token` -- so it fails `"Cannot revoke null token"` even once the body is reshaped. `Sirix.dispose()` stops the local refresh; revoking server-side waits on the server fix. |
-
 | PY-085 | `Resource.revert()` posts JSON to `/{database}/{resource}/revert` with required `targetRevision` and optional `expectedHead` and `message`. It returns `revision` and `previousHead`. Restoration appends a revision for JSON and XML, preserves older revisions, and rejects a stale expected head with 409 without committing. No node hash precondition or query parameters are sent. |
 
 ## 10. Authentication

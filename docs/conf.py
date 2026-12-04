@@ -53,8 +53,7 @@ templates_path = ['_templates']
 # This pattern also affects html_static_path and html_extra_path.
 exclude_patterns = ['_build']
 
-# Keep the docs honest: a reference that no longer resolves is a build failure
-# rather than a silently dead link.
+# Unresolved cross-references do not emit warnings in this configuration.
 nitpicky = False
 
 def skip(app, what, name, obj, would_skip, options):

@@ -57,12 +57,13 @@ requirement ID below is stated there and covered by a test named after it.
 
 * `history(revisions=…)` and `history(start_revision=…, end_revision=…)` (PY-014),
   the server's two pagination forms, with a client-side error for mixing them.
-* `read()`/`read_with_metadata()` take `numberOfNodes`, `maxChildren`,
-  and `prettyPrint` (PY-060).
-* `commitMessage`/`commitTimestamp` on resource creation and updates (PY-041,
-  PY-052), and on queries (PY-070).
-* `plan`/`planStage` on `Sirix.query()` (PY-071), validated against the server's
-  stage enum.
+* `read()`/`read_with_metadata()` gained serialization options (PY-060); see the
+  [Resource API reference](https://pysirix.readthedocs.io/en/latest/pysirix.html#pysirix.resource.Resource.read)
+  for the Python arguments and their wire names.
+* Resource creation, updates and server-wide queries gained commit metadata
+  arguments (PY-041, PY-052, PY-070); see their API reference docstrings.
+* `Sirix.query()` gained query-plan options (PY-071); see its API reference
+  docstring for the Python arguments and accepted stages.
 * `Database.create_resources()` uploads serialized JSON or XML documents via
   multipart `POST /{database}`, with hash and DeweyID options (PY-042).
 * `Resource.revert()` restores a whole JSON or XML resource as a new revision,

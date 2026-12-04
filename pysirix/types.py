@@ -118,8 +118,8 @@ try:
         ``childCount`` is provided for structural nodes (``OBJECT``, ``ARRAY``, and the
         fused ``OBJECT_NAMED_OBJECT``/``OBJECT_NAMED_ARRAY`` members).
 
-        ``hash`` is a ``str``: the server serializes the node hash as a string because
-        it does not fit in a double.
+        ``hash`` is a hexadecimal ``str``. For write preconditions use
+        :py:meth:`pysirix.resource.Resource.get_etag`, which explains the wire encoding.
 
         With ``MetadataType.KEY`` only ``nodeKey`` is present, and with
         ``MetadataType.KEYAndCHILD`` only ``nodeKey`` and ``childCount``.

@@ -32,7 +32,7 @@ class TimeAxisShift(Enum):
 class MetadataType(Enum):
     """
     This class defines the scope of the metadata to return using the
-    :py:meth:`readWithMetadata` method.
+    :py:meth:`pysirix.resource.Resource.read_with_metadata` method.
     """
 
     ALL = True

@@ -114,7 +114,7 @@ class Resource:
         :param node_id: the nodeKey corresponding to the node to read, if ``None``,
                         the entire resource is read.
         :param revision: the revision to read from, defaults to latest.
-        :param max_level: the maximum depth for reading sub-nodes, defaults to latest.
+        :param max_level: the maximum depth for reading sub-nodes, omitted by default.
         :param top_level_limit: the maximum number of top level nodes to return,
                 sent as ``nextTopLevelNodes`` (used for paging; JSON only).
         :param top_level_skip_last_node: the paging cursor -- the node key of the last top level
@@ -126,7 +126,7 @@ class Resource:
         :param pretty_print: whether to ask the server to indent its output (JSON only).
                 ``prettyPrint`` is a presence-valued parameter server-side -- any value at
                 all enables it -- so it is sent only when this is true.
-        :return: either a ``dict`` or an instance of ``xml.etree.ElementTree.Element``,
+        :return: a decoded JSON value or an instance of ``xml.etree.ElementTree.Element``,
                         depending on the database type of this resource. The body is
                         returned as the server sent it.
 
@@ -176,13 +176,15 @@ class Resource:
                         the entire resource is read.
         :param revision: the revision to read from, defaults to latest.
         :param meta_type: the type of metadata to return, defaults to all.
-        :param max_level: the maximum depth for reading sub-nodes, defaults to latest.
+        :param max_level: see :py:meth:`read`.
         :param top_level_limit: see :py:meth:`read`.
         :param top_level_skip_last_node: see :py:meth:`read`.
         :param number_of_nodes: see :py:meth:`read`.
         :param max_children: see :py:meth:`read`.
         :param pretty_print: see :py:meth:`read`.
-        :return: a :py:class:`pysirix.types.MetaNode`, or an awaitable resolving to one.
+        :return: a :py:class:`pysirix.types.MetaNode` for JSON, an
+                ``xml.etree.ElementTree.Element`` for XML, or an awaitable resolving
+                to the corresponding result.
         """
         params = self._build_read_params(
             node_id,
@@ -372,6 +374,10 @@ class Resource:
         The ETag is the node's hash, so it is only meaningful for resources created with node
         hashes enabled (``hash_type="ROLLING"`` or ``"POSTORDER"``). Node hashes are off by default;
         for such a resource the server returns no ETag (or an empty one).
+
+        Use this value for write preconditions. The ETag represents the hash in
+        decimal, while ``Metadata.hash`` uses hexadecimal; the two encodings are
+        not interchangeable in an ``If-Match`` header.
 
         :param node_id: the nodeKey corresponding to which the ETag should be returned.
         :return: the ``str`` ETag, or ``None`` if the server sent no (or an empty) ETag.

@@ -23,7 +23,7 @@ def build_commit_params(
     commit_timestamp: Union[str, datetime, None],
 ) -> Dict[str, str]:
     """
-    The ``commitMessage``/``commitTimestamp`` pair every write endpoint accepts.
+    Commit metadata shared by resource creation, updates and server-wide queries.
     A ``datetime`` is sent in ISO-8601, the form the server parses.
     """
     params: Dict[str, str] = {}
@@ -136,7 +136,7 @@ def unwrap_paginated_records(body, start_node_key: Optional[int]):
 
     :param body: the body :py:meth:`pysirix.resource.Resource.read` returned.
     :param start_node_key: the cursor that read was given, or ``None``/0 for page one.
-    :return: the ``list`` of top-level records.
+    :return: decoded JSON records, with a cursor-page envelope removed.
     """
     if not start_node_key:
         return body

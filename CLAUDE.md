@@ -15,7 +15,7 @@ pip install -r requirements-all.txt
 # Install in development mode
 pip install -e .
 
-# Run tests (requires Docker services running)
+# Run tests (integration tests need Docker services)
 python -m pytest --cov=pysirix --cov-config=.coveragerc -v -s
 
 # Run a single test file
@@ -33,7 +33,7 @@ cd docs && make html
 
 ## Test Infrastructure
 
-Tests require Docker Compose services (Keycloak for auth, SirixDB server):
+Integration tests use Docker Compose services (Keycloak for auth, SirixDB server):
 - `tests/resources/docker-compose.yml` - Service definitions
 - Keycloak runs on port 8080
 - SirixDB runs on port 9443

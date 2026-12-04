@@ -106,6 +106,7 @@ with the body:
 ```python
 from pysirix import unwrap_paginated_records
 
+cursor = None  # First page; use its last record's node key for the next page.
 page = resource.read(None, top_level_limit=10, top_level_skip_last_node=cursor)
 records = unwrap_paginated_records(page, cursor)
 ```
@@ -120,7 +121,7 @@ type. The server creates the database if needed. Existing resources are replaced
 with a new history; if an import fails, earlier successful imports remain.
 
 ```python
-database.create_resources({"alpha": '[1, 2]', "beta": '{"name": "example"}'})
+db.create_resources({"alpha": '[1, 2]', "beta": '{"name": "example"}'})
 ```
 
 Restore a whole resource as a new revision while checking the current head:
