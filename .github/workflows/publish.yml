@@ -3,26 +3,43 @@ name: publish to pypi
 on:
   push:
     tags:
-      - v0.*
+      # Every release tag: the old `v0.*` filter meant tagging v1.0.0 published
+      # nothing and ran no tests.
+      - v*
 
 jobs:
-  publish:
+  build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - name: setup python
-        uses: actions/setup-python@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: 3.9
-          architecture: x64
+          python-version: '3.12'
       - name: install build tools
         run: |
           python -m pip install --upgrade pip
-          pip install wheel setuptools
-      - name: build for release
-        run: python setup.py sdist bdist_wheel
-      - name: publish package
-        uses: pypa/gh-action-pypi-publish@master
+          pip install build twine
+      - name: build the distributions
+        run: python -m build
+      - name: check the distributions
+        run: python -m twine check dist/*
+      - uses: actions/upload-artifact@v4
         with:
-          user: __token__
-          password: ${{ secrets.PYPI_API_TOKEN }}
+          name: distributions
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      # Trusted Publishing: PyPI verifies this workflow's OIDC identity, so no
+      # long-lived API token is stored in the repository.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+      - name: publish package
+        uses: pypa/gh-action-pypi-publish@release/v1

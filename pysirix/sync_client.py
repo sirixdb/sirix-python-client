@@ -1,13 +1,148 @@
 from httpx import Client
 
 import xml.etree.ElementTree as ET
+from datetime import datetime
 from typing import Dict, Union, List, Optional
 
 from pysirix.constants import DBType, Insert
 from pysirix.errors import include_response_text_in_errors
-from pysirix.types import Commit, InsertDiff, ReplaceDiff, UpdateDiff, BytesLike
+from pysirix.types import (
+    Commit,
+    InsertDiff,
+    ReplaceDiff,
+    UpdateDiff,
+    BytesLike,
+    PathSummaryNode,
+)
 
 ET.register_namespace("rest", "https://sirix.io/rest")
+
+
+def build_commit_params(
+    commit_message: Optional[str],
+    commit_timestamp: Union[str, datetime, None],
+) -> Dict[str, str]:
+    """
+    The ``commitMessage``/``commitTimestamp`` pair every write endpoint accepts.
+    A ``datetime`` is sent in ISO-8601, the form the server parses.
+    """
+    params: Dict[str, str] = {}
+    if commit_message is not None:
+        params["commitMessage"] = commit_message
+    if commit_timestamp is not None:
+        params["commitTimestamp"] = (
+            commit_timestamp.isoformat()
+            if isinstance(commit_timestamp, datetime)
+            else commit_timestamp
+        )
+    return params
+
+
+def build_history_params(
+    revisions: Optional[int],
+    start_revision: Optional[int],
+    end_revision: Optional[int],
+) -> Dict[str, int]:
+    """
+    The history endpoint's two mutually exclusive pagination forms: ``revisions=N``,
+    or ``startRevision`` together with ``endRevision``. Half a range, or both forms
+    at once, is a client error -- the server would silently honour only one.
+    """
+    range_given = (start_revision is not None, end_revision is not None)
+    if any(range_given) and not all(range_given):
+        raise ValueError(
+            "start_revision and end_revision must be given together: the server "
+            "requires both halves of an explicit revision range"
+        )
+    if revisions is not None and any(range_given):
+        raise ValueError(
+            "revisions and the start_revision/end_revision range are mutually "
+            "exclusive pagination forms; pass only one"
+        )
+    params: Dict[str, int] = {}
+    if revisions is not None:
+        params["revisions"] = revisions
+    if start_revision is not None:
+        params["startRevision"] = start_revision
+        params["endRevision"] = end_revision
+    return params
+
+
+def build_precondition_headers(node_hash: Optional[str]) -> Dict[str, str]:
+    """
+    The optimistic-concurrency precondition header for a write.
+
+    The server prefers the standard ``If-Match`` and keeps a request-``ETag`` header
+    only as a documented legacy fallback, so the standard header is what pysirix
+    sends. An absent or empty hash means the resource stores no hashes, and then the
+    request must carry no precondition at all rather than an empty one.
+    """
+    return {"If-Match": node_hash} if node_hash else {}
+
+
+def build_query_body(
+    query: str,
+    start_result_seq_index: Optional[int] = None,
+    end_result_seq_index: Optional[int] = None,
+    commit_message: Optional[str] = None,
+    commit_timestamp: Union[str, datetime, None] = None,
+    plan: Optional[bool] = None,
+    plan_stage: Optional[str] = None,
+) -> Dict[str, Union[str, int, bool]]:
+    """
+    The JSON body of a query request.
+
+    Every optional field is included exactly when it was given: the sequence
+    indices are 0-based with an inclusive window, so ``0`` is a meaningful value for
+    either of them and dropping it (as a truthiness filter would) silently changes
+    the requested window.
+    """
+    body: Dict[str, Union[str, int, bool]] = {"query": query}
+    if start_result_seq_index is not None:
+        body["startResultSeqIndex"] = start_result_seq_index
+    if end_result_seq_index is not None:
+        body["endResultSeqIndex"] = end_result_seq_index
+    body.update(build_commit_params(commit_message, commit_timestamp))
+    if plan is not None:
+        body["plan"] = plan
+    if plan_stage is not None:
+        body["planStage"] = _require_plan_stage(plan_stage)
+    return body
+
+
+def _require_plan_stage(plan_stage: str) -> str:
+    from pysirix.info import PlanStage
+
+    try:
+        return PlanStage(plan_stage.lower()).value
+    except ValueError:
+        raise ValueError(
+            f"plan_stage must be one of {[s.value for s in PlanStage]}, "
+            f"got {plan_stage!r}"
+        ) from None
+
+
+def unwrap_paginated_records(body, start_node_key: Optional[int]):
+    """
+    Return the top-level records of a paginated read, whichever envelope the server
+    used for this page.
+
+    A paginated read (``nextTopLevelNodes``) answers page one with the bare records
+    and every later page -- any page whose cursor is non-zero -- with them wrapped as
+    ``{"value": [...]}``. The two shapes cannot be told apart by inspection: a
+    resource whose root object has a member named ``value`` produces a page-one body
+    that looks exactly like the envelope. They *can* be told apart by which request
+    was made, which is why this takes the cursor that was sent rather than guessing.
+
+    :param body: the body :py:meth:`pysirix.resource.Resource.read` returned.
+    :param start_node_key: the cursor that read was given, or ``None``/0 for page one.
+    :return: the ``list`` of top-level records.
+    """
+    if not start_node_key:
+        return body
+    if isinstance(body, dict) and set(body) == {"value"}:
+        return body["value"]
+    return body
 
 
 class SyncClient:
@@ -49,6 +184,42 @@ class SyncClient:
         resp = self.client.delete("/")
         with include_response_text_in_errors():
             resp.raise_for_status()
+
+    def health(self) -> Dict:
+        """
+        Call the unauthenticated ``/health`` endpoint with a GET request.
+
+        :return: a ``dict`` with a ``status`` field (``"UP"`` on a healthy server).
+        :raises: :py:class:`pysirix.SirixServerError`.
+        """
+        resp = self.client.get("/health")
+        with include_response_text_in_errors():
+            resp.raise_for_status()
+        return resp.json()
+
+    def metrics(self) -> str:
+        """
+        Call the unauthenticated ``/metrics`` endpoint with a GET request.
+
+        :return: the Prometheus text exposition as a ``str``.
+        :raises: :py:class:`pysirix.SirixServerError`.
+        """
+        resp = self.client.get("/metrics")
+        with include_response_text_in_errors():
+            resp.raise_for_status()
+        return resp.text
+
+    def openapi(self) -> str:
+        """
+        Call the unauthenticated ``/openapi.yaml`` endpoint with a GET request.
+
+        :return: the OpenAPI specification this server implements, as a ``str``.
+        :raises: :py:class:`pysirix.SirixServerError`.
+        """
+        resp = self.client.get("/openapi.yaml")
+        with include_response_text_in_errors():
+            resp.raise_for_status()
+        return resp.text
 
     def create_database(self, name: str, db_type: DBType) -> None:
         """
@@ -114,7 +285,8 @@ class SyncClient:
         data: BytesLike,
         hash_type: str = "NONE",
         use_dewey_ids: bool = False,
-        hash_kind: str = None,
+        commit_message: Optional[str] = None,
+        commit_timestamp: Union[str, datetime, None] = None,
     ) -> str:
         """
         Call the ``/{database}/{resource}`` endpoint with a PUT request.
@@ -128,15 +300,15 @@ class SyncClient:
                 default; enabling them lets a deleted value be confirmed from the hashes of its
                 ancestors.
         :param use_dewey_ids: whether to use DeweyIDs for node identification.
-        :param hash_kind: the hash kind parameter (if needed for newer SirixDB versions).
+        :param commit_message: sent as ``commitMessage``.
+        :param commit_timestamp: sent as ``commitTimestamp``.
         :return: a ``str`` of ``data``.
         :raises: :py:class:`pysirix.SirixServerError`.
         """
         params = {"hashType": hash_type}
         if use_dewey_ids:
             params["useDeweyIDs"] = "true"
-        if hash_kind is not None:
-            params["hashKind"] = hash_kind
+        params.update(build_commit_params(commit_message, commit_timestamp))
         resp = self.client.put(
             f"{db_name}/{name}",
             headers={"Content-Type": db_type.value},
@@ -174,22 +346,64 @@ class SyncClient:
         else:
             return ET.fromstring(resp.text)
 
-    def history(self, db_name: str, db_type: DBType, name: str) -> List[Commit]:
+    def history(
+        self,
+        db_name: str,
+        db_type: DBType,
+        name: str,
+        revisions: Optional[int] = None,
+        start_revision: Optional[int] = None,
+        end_revision: Optional[int] = None,
+    ) -> List[Commit]:
         """
         Call the ``/{database}/{resource}/history`` endpoint with a GET request.
 
         :param db_name: the name of the database.
         :param db_type: the type of the database.
         :param name: the name of the resource.
-        :return: a ``list`` of ``dict`` containing the history of the resource.
+        :param revisions: sent as ``revisions``; see :py:meth:`pysirix.resource.Resource.history`.
+        :param start_revision: sent as ``startRevision``.
+        :param end_revision: sent as ``endRevision``.
+        :return: a ``list`` of ``dict`` containing the history of the resource, newest first.
         :raises: :py:class:`pysirix.SirixServerError`.
         """
         resp = self.client.get(
-            f"{db_name}/{name}/history", headers={"Accept": db_type.value}
+            f"{db_name}/{name}/history",
+            params=build_history_params(revisions, start_revision, end_revision),
+            headers={"Accept": db_type.value},
         )
         with include_response_text_in_errors():
             resp.raise_for_status()
         return resp.json()["history"]
+
+    def path_summary(
+        self,
+        db_name: str,
+        db_type: DBType,
+        name: str,
+        revision: Optional[int] = None,
+    ) -> List[PathSummaryNode]:
+        """
+        Call the ``/{database}/{resource}/pathSummary`` endpoint with a GET request.
+
+        :param db_name: the name of the database.
+        :param db_type: the type of the database.
+        :param name: the name of the resource.
+        :param revision: sent as ``revision``; defaults to the latest revision.
+        :return: a ``list`` of :py:class:`pysirix.types.PathSummaryNode`.
+        :raises: :py:class:`pysirix.SirixServerError`.
+        """
+        params = {}
+        if revision is not None:
+            params["revision"] = revision
+        resp = self.client.get(
+            f"{db_name}/{name}/pathSummary",
+            params=params,
+            headers={"Accept": db_type.value},
+        )
+        with include_response_text_in_errors():
+            resp.raise_for_status()
+        return resp.json()["pathSummary"]
 
     def diff(
         self, db_name: str, name: str, params: Dict[str, str]
@@ -200,14 +414,14 @@ class SyncClient:
         :param db_name: the name of the database.
         :param name: the name of the resource.
         :param params: the parameters required for this request.
-        :return:
+        :return: a ``list`` of diff operations.
         """
         resp = self.client.get(f"{db_name}/{name}/diff", params=params)
         with include_response_text_in_errors():
             resp.raise_for_status()
         return resp.json()["diffs"]
 
-    def post_query(self, query: Dict[str, Union[int, str]]) -> str:
+    def post_query(self, query: Dict[str, Union[int, str, bool]]) -> str:
         """
         Call the ``/`` endpoint with a POST request.
 
@@ -253,6 +467,8 @@ class SyncClient:
         data: BytesLike,
         insert: Insert,
         etag: Union[str, None],
+        commit_message: Optional[str] = None,
+        commit_timestamp: Union[str, datetime, None] = None,
     ) -> str:
         """
         Call the ``/{database}/{resource}`` endpoint with a POST request.
@@ -263,18 +479,21 @@ class SyncClient:
         :param node_id: the nodeKey of the node in relation to which the update is performed.
         :param data: the data used in the update operation.
         :param insert: the position of the update in relation to the node referenced by node_id.
-        :param etag: see :py:meth:`pysirix.resource.Resource.update` for ETag handling.
+        :param etag: see :py:meth:`pysirix.resource.Resource.update` for precondition handling.
+        :param commit_message: sent as ``commitMessage``.
+        :param commit_timestamp: sent as ``commitTimestamp``.
         :return: the resource as a ``str``.
         :raises: :py:class:`pysirix.SirixServerError`.
         """
         if not etag:
             etag = self.get_etag(db_name, db_type, name, {"nodeId": node_id})
         headers = {"Content-Type": db_type.value}
-        if etag:
-            headers["ETag"] = etag
+        headers.update(build_precondition_headers(etag))
+        params = {"nodeId": node_id, "insert": insert.value}
+        params.update(build_commit_params(commit_message, commit_timestamp))
         resp = self.client.post(
             f"{db_name}/{name}",
-            params={"nodeId": node_id, "insert": insert.value},
+            params=params,
             headers=headers,
             content=data,
         )
@@ -297,16 +516,15 @@ class SyncClient:
         :param db_type: the type of the database.
         :param name: the name of the resource.
         :param node_id: the nodeKey of the node to delete. ``None`` to delete the entire resource.
-        :param etag: see :py:meth:`pysirix.resource.Resource.delete` for ETag handling.
+        :param etag: see :py:meth:`pysirix.resource.Resource.delete` for precondition handling.
         :raises: :py:class:`pysirix.SirixServerError`.
         """
-        if node_id and not etag:
+        if node_id is not None and not etag:
             etag = self.get_etag(db_name, db_type, name, {"nodeId": node_id})
         headers = {"Content-Type": db_type.value}
-        if etag:
-            headers.update({"ETag": etag})
+        headers.update(build_precondition_headers(etag))
         params = {}
-        if node_id:
+        if node_id is not None:
             params["nodeId"] = node_id
         resp = self.client.delete(f"{db_name}/{name}", params=params, headers=headers)
         with include_response_text_in_errors():

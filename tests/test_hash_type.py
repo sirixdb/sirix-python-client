@@ -112,12 +112,11 @@ def test_sync_explicit_hash_type_reaches_server_unchanged_via_client(sync_env, h
 def test_sync_default_does_not_disturb_other_parameters(sync_env):
     rec, sirix = sync_env
     sirix.database("db", DBType.JSON).resource("res").create(
-        {"a": 1}, use_dewey_ids=True, hash_kind="SOME_KIND"
+        {"a": 1}, use_dewey_ids=True
     )
     request = rec.only_put
     assert hash_type_params(request) == ["NONE"]
     assert request.url.params.get_list("useDeweyIDs") == ["true"]
-    assert request.url.params.get_list("hashKind") == ["SOME_KIND"]
     assert request.content == b'{"a": 1}'
     assert request.headers["Content-Type"] == "application/json"
 

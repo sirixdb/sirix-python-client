@@ -66,11 +66,11 @@ The library provides identical interfaces for sync and async code:
 ### CLI Shell
 - Entry point: `pysirix` command (configured in setup.py)
 - Implementation: `pysirix/shell/sirixsh.py`
-- Config file: `~/.pysirix-shell/config.json`
+- Config file: `~/pysirix-shell/config.json`
 
 ## Conventions
 
 - Python 3.9+ required
-- Uses httpx (0.21-0.24) for HTTP client
+- Uses httpx (>= 0.23) for HTTP client
 - Conventional commits: `feat:`, `fix:`, etc.
 - Test files mirror source structure: `test_sirix_sync.py`, `test_sirix_async.py`, etc.

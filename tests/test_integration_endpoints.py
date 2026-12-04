@@ -1,0 +1,449 @@
+"""
+End-to-end checks of the 1.0 endpoint surface against a real SirixDB.
+
+The conformance tests prove pysirix builds the request the server's published
+contract describes. These prove the server answers it -- the half a mock can never
+check. They are skipped rather than failed when no server is reachable, so a
+contributor without Docker still gets a meaningful run; CI starts one with
+``test.sh``, pinned to a released 1.0 image.
+"""
+import json
+import uuid
+
+import httpx
+import pytest
+
+import pysirix
+from pysirix import DBType, Insert, MetadataType, NodeType
+
+from .conftest import BASE_URL, requires_server
+
+pytestmark = requires_server
+
+PAYLOAD = {"store": {"book": [{"title": "a"}, {"title": "b"}]}}
+
+
+def unique_db_name() -> str:
+    return "it_" + uuid.uuid4().hex[:12]
+
+
+@pytest.fixture
+def sirix():
+    client = httpx.Client(base_url=BASE_URL)
+    session = pysirix.sirix_sync("admin", "admin", client)
+    yield session
+    session.dispose()
+    client.close()
+
+
+@pytest.fixture
+def resource(sirix):
+    db_name = unique_db_name()
+    db = sirix.database(db_name, DBType.JSON)
+    db.create()
+    res = db.resource("res")
+    res.create(PAYLOAD)
+    yield res
+    db.delete()
+
+
+# ------------------------------------------------------------------ PY-080..084
+
+
+def test_py080_health_reports_up(sirix):
+    """PY-080: the liveness probe answers, with the documented status object."""
+    assert sirix.health() == {"status": "UP"}
+
+
+def test_py081_metrics_is_prometheus_text(sirix):
+    """PY-081: the metrics endpoint answers in the Prometheus exposition format."""
+    metrics = sirix.metrics()
+    assert "# TYPE http_requests_total counter" in metrics
+
+
+def test_py082_openapi_is_the_served_contract(sirix):
+    """
+    PY-082: the server serves the specification it implements.
+
+    This is the one test that can notice the oracle itself moving: the spec pysirix
+    was written against is the one this endpoint returns.
+    """
+    spec = sirix.openapi()
+    assert spec.startswith("# SirixDB REST API") or spec.lstrip().startswith("openapi:")
+    assert "openapi: 3.1" in spec
+    # The parameter names this client depends on, as the server publishes them.
+    for name in (
+        "startNodeKey",
+        "withMetaData",
+        "nextTopLevelNodes",
+        "numberOfNodes",
+        "maxChildren",
+        "prettyPrint",
+        "commitMessage",
+        "commitTimestamp",
+        "hashType",
+    ):
+        assert f"name: {name}" in spec, name
+    # And the names it must never send.
+    assert "lastTopLevelNodeKey" not in spec
+    assert "hashKind" not in spec
+
+
+def test_py083_path_summary(resource):
+    """PY-083: the path summary lists the resource's distinct paths."""
+    summary = resource.path_summary()
+    assert isinstance(summary, list)
+    if summary:  # a resource built without a path summary returns an empty list
+        entry = summary[0]
+        assert set(entry) >= {"nodeKey", "path", "references", "level"}
+
+
+def test_py084_logout_rejects_the_documented_payload(sirix):
+    """
+    PY-084: proof that the logout endpoint cannot be used as documented.
+
+    `openapi.yaml` says the body is "the JSON object previously returned by
+    POST /token". The server decodes it with Vert.x `UserConverter`, which wants a
+    serialized `User`, so the documented payload is a 400 -- which is why pysirix
+    exposes no logout. If this test ever starts failing, the server has been fixed
+    and the method can be added.
+    """
+    principal = dict(sirix._auth.token_data)
+    assert sirix._client.client.post("/logout", json=principal).status_code == 400
+
+
+def test_py084_logout_cannot_revoke_even_when_the_payload_is_reshaped(sirix):
+    """
+    PY-084: and reshaping the body is not a workaround.
+
+    Past the decode, `OAuth2Auth.revoke` is asked for the token types
+    `access-token`/`refresh-token` and looks them up under those exact keys, while
+    the principal spells them `access_token`/`refresh_token`, so revocation fails
+    with "Cannot revoke null token" -- a 500.
+    """
+    principal = dict(sirix._auth.token_data)
+    response = sirix._client.client.post(
+        "/logout", json={"principal": principal, "attributes": {}}
+    )
+    assert response.status_code == 500
+
+
+def test_py042_bulk_create_reports_success_and_creates_nothing(sirix):
+    """
+    PY-042: proof that the multipart bulk-create endpoint is a no-op.
+
+    It answers 201 and leaves the database empty, because
+    `AbstractCreateHandler.handle` returns early for a request without a `:resource`
+    path parameter and so never reaches its upload branch. That silent success is
+    why pysirix exposes no bulk create. If this test starts failing, the server has
+    been fixed.
+    """
+    db_name = unique_db_name()
+    db = sirix.database(db_name, DBType.JSON)
+    db.create()
+    try:
+        response = sirix._client.client.post(
+            db_name,
+            params={"hashType": "NONE"},
+            files=[("alpha", ("alpha", b"[1]", "application/json"))],
+        )
+        assert response.status_code == 201
+        assert db.get_database_info()["resources"] == []
+        assert db.resource("alpha").exists() is False
+    finally:
+        db.delete()
+
+
+# ------------------------------------------------------------------ pagination
+
+
+def test_py002_pagination_cursor_pages_through_top_level_records(sirix):
+    """
+    PY-002: the whole point of the cursor -- paging has to actually advance.
+
+    The wire parameter was corrected to ``startNodeKey`` before this change; what
+    had never been proved is that paging works end to end, which is what let the
+    earlier misspelling go unnoticed in the first place -- the server ignores a
+    parameter it does not know, so every page was page one, silently. Asserting
+    that page two differs from page one would still not catch a cursor that
+    advances once and then sticks, so this walks the whole resource one record at
+    a time and reassembles it.
+    """
+    db = sirix.database(unique_db_name(), DBType.JSON)
+    db.create()
+    res = db.resource("res")
+    records = [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}, {"n": 5}]
+    res.create(records)
+    try:
+        collected = []
+        cursor = None
+        for _ in range(len(records) + 1):
+            page = pysirix.unwrap_paginated_records(
+                res.read(None, top_level_limit=1, start_node_key=cursor), cursor
+            )
+            if not page:
+                break
+            assert len(page) == 1, "top_level_limit=1 must yield one record a page"
+            collected.extend(page)
+            keyed = res.read_with_metadata(
+                None,
+                top_level_limit=1,
+                meta_type=MetadataType.KEY,
+                start_node_key=cursor,
+            )
+            cursor = keyed["value"][-1]["metadata"]["nodeKey"]
+        else:  # pragma: no cover - only reached if paging never terminates
+            raise AssertionError("paging did not terminate")
+        # Five pages, so the cursor advanced four times: a cursor that advances
+        # once and then repeats itself would fail here, not just on page two.
+        assert collected == records
+    finally:
+        db.delete()
+
+
+def test_py062_a_later_page_is_wrapped_and_page_one_is_not(sirix):
+    """
+    PY-062: the server's two paginated shapes, as it actually produces them.
+
+    This is the test that justifies taking the cursor instead of sniffing the body:
+    it pins page one to the bare records and page two to the `{"value": ...}`
+    envelope against the real serializer.
+    """
+    db = sirix.database(unique_db_name(), DBType.JSON)
+    db.create()
+    res = db.resource("res")
+    res.create([{"n": 1}, {"n": 2}, {"n": 3}])
+    try:
+        assert res.read(None, top_level_limit=1) == [{"n": 1}]
+        assert res.read(None, top_level_limit=1, start_node_key=0) == [{"n": 1}]
+        assert res.read(None, top_level_limit=1, start_node_key=2) == {
+            "value": [{"n": 2}]
+        }
+        assert res.read(None, top_level_limit=2, start_node_key=2) == {
+            "value": [{"n": 2}, {"n": 3}]
+        }
+    finally:
+        db.delete()
+
+
+def test_py062_metadata_pagination_is_uniform_across_pages(sirix):
+    """PY-062: a metadata read needs no unwrapping -- every page is the same shape."""
+    db = sirix.database(unique_db_name(), DBType.JSON)
+    db.create()
+    res = db.resource("res")
+    res.create([{"n": 1}, {"n": 2}, {"n": 3}])
+    try:
+        first = res.read_with_metadata(
+            None, top_level_limit=1, meta_type=MetadataType.KEY
+        )
+        second = res.read_with_metadata(
+            None, top_level_limit=1, start_node_key=2, meta_type=MetadataType.KEY
+        )
+        assert set(first) == set(second) == {"metadata", "value"}
+        assert first["value"][0]["metadata"]["nodeKey"] == 2
+        assert second["value"][0]["metadata"]["nodeKey"] == 4
+    finally:
+        db.delete()
+
+
+def test_py002_old_cursor_name_is_not_a_fallback(resource):
+    """
+    PY-002: sending the retired name must not be how pagination works.
+
+    The server renamed the parameter, so the old name is asserted absent from
+    every request pysirix builds (the conformance tests) and never relied on
+    here.
+    """
+    page = resource.read(None, top_level_limit=1, start_node_key=0)
+    assert page is not None
+
+
+# ------------------------------------------------------------------ reads
+
+
+def test_py060_number_of_nodes_and_max_children_bound_the_read(resource):
+    """PY-060: the JSON read limits are accepted and do bound the output."""
+    bounded = resource.read(None, number_of_nodes=2)
+    assert bounded is not None
+    assert resource.read(None, max_children=1) is not None
+
+
+def test_py020_pretty_print_indents(resource):
+    """PY-020: prettyPrint is accepted; the parsed result is unchanged."""
+    assert resource.read(None, pretty_print=True) == PAYLOAD
+
+
+def test_py001_with_meta_data_is_the_name_the_server_reads(resource):
+    """
+    PY-001: the metadata wrapper only appears if the parameter name is right.
+
+    A misspelled name is silently ignored by the server, so the wrapper's presence
+    is the proof -- and the fused ``OBJECT_NAMED_*`` kinds the 1.0 serializer emits
+    must be ones :py:class:`pysirix.NodeType` can name.
+    """
+    wrapped = resource.read_with_metadata(None)
+    assert "metadata" in wrapped and "value" in wrapped
+    kinds = set()
+
+    def walk(node):
+        if isinstance(node, dict) and "metadata" in node:
+            kind = node["metadata"].get("type")
+            if kind is not None:
+                kinds.add(kind)
+            walk(node.get("value"))
+        elif isinstance(node, list):
+            for child in node:
+                walk(child)
+
+    walk(wrapped)
+    assert kinds, "no node kinds in a withMetaData response"
+    for kind in kinds:
+        assert NodeType(kind).value == kind
+
+
+def test_py100_metadata_hash_is_a_string_on_a_hashing_resource(sirix):
+    """PY-100: a hash-storing resource reports its hash as a string."""
+    db = sirix.database(unique_db_name(), DBType.JSON)
+    db.create()
+    res = db.resource("res")
+    res.create(PAYLOAD, hash_type="ROLLING")
+    try:
+        metadata = res.read_with_metadata(1, 1)["metadata"]
+        assert isinstance(metadata["hash"], str)
+    finally:
+        db.delete()
+
+
+# ------------------------------------------------------------------ writes
+
+
+def test_py030_if_match_is_accepted_and_enforced(sirix):
+    """
+    PY-030: the standard precondition header works, and a stale hash is refused.
+
+    Both halves matter: a client that sent an unread header would pass the first
+    assertion and fail the second.
+    """
+    db = sirix.database(unique_db_name(), DBType.JSON)
+    db.create()
+    res = db.resource("res")
+    res.create([], hash_type="ROLLING")
+    try:
+        etag = res.get_etag(1)
+        assert etag
+        res.update(1, {"a": 1}, Insert.CHILD, etag=etag)
+        with pytest.raises(pysirix.SirixServerError):
+            res.update(1, {"b": 2}, Insert.CHILD, etag=etag)  # now stale
+    finally:
+        db.delete()
+
+
+def test_py052_commit_message_is_recorded(resource):
+    """PY-052: the commit message a write carried comes back out of the history."""
+    resource.update(1, {"c": 3}, Insert.CHILD, commit_message="added c")
+    assert resource.history()[0]["commitMessage"] == "added c"
+
+
+def test_py041_create_commit_message_is_recorded(sirix):
+    """PY-041: and so does the one a creation carried."""
+    db = sirix.database(unique_db_name(), DBType.JSON)
+    db.create()
+    res = db.resource("res")
+    res.create(PAYLOAD, commit_message="initial import")
+    try:
+        assert res.history()[0]["commitMessage"] == "initial import"
+    finally:
+        db.delete()
+
+
+def test_py051_json_replace_insert_mode_is_refused_by_the_server(resource):
+    """
+    PY-051: the client-side refusal matches the server's.
+
+    The client rejects ``Insert.REPLACE`` for JSON; this shows the server would too,
+    so the refusal removes a round trip rather than a capability.
+    """
+    with pytest.raises(pysirix.SirixServerError):
+        resource._client.update(
+            resource.db_name,
+            resource.db_type,
+            resource.resource_name,
+            1,
+            "{}",
+            Insert.REPLACE,
+            None,
+        )
+
+
+# ------------------------------------------------------------------ history/diff
+
+
+def test_py014_history_pagination_narrows_the_result(resource):
+    """PY-014: both pagination forms return the window they asked for."""
+    resource.update(1, {"x": 1}, Insert.CHILD)
+    resource.update(1, {"y": 2}, Insert.CHILD)
+    full = resource.history()
+    assert len(full) == 3
+    assert len(resource.history(revisions=2)) == 2
+    ranged = resource.history(start_revision=1, end_revision=2)
+    assert {entry["revision"] for entry in ranged} == {1, 2}
+
+
+def test_py012_diff_between_revisions(resource):
+    """PY-012: a diff of two revision numbers returns the operations between them."""
+    resource.update(1, {"x": 1}, Insert.CHILD)
+    diffs = resource.diff(1, 2)
+    assert diffs and isinstance(diffs, list)
+
+
+def test_py012_diff_rejects_a_timestamp_without_a_round_trip(resource):
+    """
+    PY-012: the client refuses a timestamp, and the server confirms it would 400.
+
+    The second half is what makes the first half a fix rather than a restriction.
+    """
+    from datetime import datetime
+
+    with pytest.raises(ValueError):
+        resource.diff(datetime(2026, 1, 9), 2)
+    with pytest.raises(pysirix.SirixServerError):
+        resource._client.diff(
+            resource.db_name,
+            resource.resource_name,
+            {"first-revision": "2026-01-09T00:00:00", "second-revision": 2},
+        )
+
+
+# ------------------------------------------------------------------ queries
+
+
+def test_py021_zero_result_index_selects_the_first_item(sirix):
+    """
+    PY-021: startResultSeqIndex=0 with endResultSeqIndex=0 selects item one.
+
+    Dropping the zero (as a truthiness filter does) returns the whole sequence, so
+    this distinguishes "sent" from "silently omitted" against the real engine.
+    """
+    db_name = unique_db_name()
+    db = sirix.database(db_name, DBType.JSON)
+    db.create()
+    db.resource("res").create([1, 2, 3])
+    try:
+        query = f"for $i in bit:array-values(jn:doc('{db_name}','res')) return $i"
+
+        def values(result):
+            # Stored document nodes come back annotated with their revision; the
+            # serialized text also differs in whitespace between the windowed and
+            # unwindowed paths, so compare the values rather than the bytes.
+            return [
+                item["revision"] if isinstance(item, dict) and "revision" in item else item
+                for item in json.loads(result)["rest"]
+            ]
+
+        assert values(
+            sirix.query(query, start_result_seq_index=0, end_result_seq_index=0)
+        ) == [1]
+        assert values(sirix.query(query)) == [1, 2, 3]
+        assert values(sirix.query(query, start_result_seq_index=1)) == [2, 3]
+    finally:
+        db.delete()

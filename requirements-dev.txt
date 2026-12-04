@@ -1,6 +1,7 @@
-coverage==6.1.2
-pytest==6.2.5
-pytest-cov==3.0.0
-pytest-asyncio==0.16.0
-Sphinx==4.3.0
-sphinx-rtd-theme==1.0.0
+pytest>=7.4
+pytest-asyncio>=0.21
+pytest-cov>=4.1
+coverage>=7.3
+mutmut>=2.4
+Sphinx>=7.2
+sphinx-rtd-theme>=2.0

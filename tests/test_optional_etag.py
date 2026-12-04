@@ -1,9 +1,10 @@
 """
 Behavioral tests for a missing ETag.
 
-Servers stop sending an ``ETag`` header when a resource has no node hashes, so
-``get_etag`` must return ``None`` instead of raising, and update/delete must simply
-omit the ``ETag`` request header. A present ETag keeps working unchanged.
+Servers stop sending an ``ETag`` response header when a resource has no node hashes,
+so ``get_etag`` must return ``None`` instead of raising, and update/delete must send no
+precondition header at all. A present hash keeps working unchanged, and goes out in the
+standard ``If-Match`` request header (``CONFORMANCE.md`` PY-030, PY-031).
 
 Asserted at the transport boundary (``httpx.MockTransport``); no SirixDB needed.
 """
@@ -93,6 +94,7 @@ def test_sync_get_etag_present_is_returned(make_sync):
 def test_sync_update_without_etag_omits_header(make_sync, headers):
     server, resource = make_sync(headers)
     resource.update(1, "[]", Insert.CHILD)
+    assert "if-match" not in server.sent("POST")[0].headers
     assert "etag" not in server.sent("POST")[0].headers
 
 
@@ -100,6 +102,7 @@ def test_sync_update_without_etag_omits_header(make_sync, headers):
 def test_sync_delete_without_etag_omits_header(make_sync, headers):
     server, resource = make_sync(headers)
     resource.delete(1, None)
+    assert "if-match" not in server.sent("DELETE")[0].headers
     assert "etag" not in server.sent("DELETE")[0].headers
 
 
@@ -107,8 +110,8 @@ def test_sync_update_and_delete_forward_present_etag(make_sync):
     server, resource = make_sync(PRESENT)
     resource.update(1, "[]", Insert.CHILD)
     resource.delete(1, None)
-    assert server.sent("POST")[0].headers["etag"] == '"abc"'
-    assert server.sent("DELETE")[0].headers["etag"] == '"abc"'
+    assert server.sent("POST")[0].headers["if-match"] == '"abc"'
+    assert server.sent("DELETE")[0].headers["if-match"] == '"abc"'
 
 
 @pytest.mark.parametrize("headers", [ABSENT, EMPTY])
@@ -129,8 +132,8 @@ def test_async_update_and_delete_without_etag_omit_header(headers):
         await r.delete(1, None)
 
     server, _ = run_async(headers, action)
-    assert "etag" not in server.sent("POST")[0].headers
-    assert "etag" not in server.sent("DELETE")[0].headers
+    assert "if-match" not in server.sent("POST")[0].headers
+    assert "if-match" not in server.sent("DELETE")[0].headers
 
 
 def test_async_update_and_delete_forward_present_etag():
@@ -139,5 +142,5 @@ def test_async_update_and_delete_forward_present_etag():
         await r.delete(1, None)
 
     server, _ = run_async(PRESENT, action)
-    assert server.sent("POST")[0].headers["etag"] == '"abc"'
-    assert server.sent("DELETE")[0].headers["etag"] == '"abc"'
+    assert server.sent("POST")[0].headers["if-match"] == '"abc"'
+    assert server.sent("DELETE")[0].headers["if-match"] == '"abc"'

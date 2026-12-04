@@ -1,0 +1,2 @@
+include README.md CHANGELOG.md CONFORMANCE.md LICENSE
+recursive-exclude tests *

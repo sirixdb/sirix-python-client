@@ -111,37 +111,49 @@ try:
         deweyID: str
         depth: int
 
-    class Metadata(TypedDict):
+    class Metadata(TypedDict, total=False):
         """
         ``hash`` and ``descendantCount`` are omitted when stored node hashes are disabled
         (the default for new resources; see :py:meth:`pysirix.resource.Resource.create`).
-        ``descendantCount`` and ``childCount`` are provided only where ``type`` is :py:class:`pysirix.info.NodeType`
-        OBJECT or ARRAY.
+        ``childCount`` is provided for structural nodes (``OBJECT``, ``ARRAY``, and the
+        fused ``OBJECT_NAMED_OBJECT``/``OBJECT_NAMED_ARRAY`` members).
+
+        ``hash`` is a ``str``: the server serializes the node hash as a string because
+        it does not fit in a double.
+
+        With ``MetadataType.KEY`` only ``nodeKey`` is present, and with
+        ``MetadataType.KEYAndCHILD`` only ``nodeKey`` and ``childCount``.
         """
 
         nodeKey: int
-        hash: int
+        hash: str
         type: NodeType
         descendantCount: int
         childCount: int
 
-    class MetaNode(TypedDict):
+    class MetaNode(TypedDict, total=False):
         """
-        ``key`` is provided only if ``type`` is :py:class:`pysirix.info.NodeType` ``OBJECT_KEY``.
+        One node of a ``withMetaData`` serialization.
 
-        ``value`` is of type ``List[MetaNode]`` if ``metadata.type`` is ``OBJECT`` or ``ARRAY``,
-        however, if ``metadata.childCount`` is 0, then ``value`` is an emtpy ``dict``, or an empty
-        ``list``, depending on whether ``metadata.type`` is ``OBJECT`` or ``ARRAY``.
+        ``key`` is present for object members -- both for a separate
+        :py:class:`pysirix.info.NodeType` ``OBJECT_KEY`` node and for a fused
+        ``OBJECT_NAMED_*`` member -- and absent for array elements and root containers.
 
-        ``value`` is of type :py:class:`MetaNode` if ``metadata.type`` is ``OBJECT_KEY``.
+        ``value`` is:
 
-        ``value`` is a ``str`` if ``metadata.type`` is ``OBJECT_STRING_VALUE`` or ``STRING_VALUE``.
-
-        ``value`` is an ``int`` or ``float`` if ``metadata.type`` == ``OBJECT_NUMBER_VALUE`` or ``NUMBER_VALUE``.
-
-        ``value`` is a ``bool`` if ``metadata.type`` is ``OBJECT_BOOLEAN_VALUE`` or ``BOOLEAN_VALUE``.
-
-        ``value`` is ``None`` if ``metadata.type`` is ``OBJECT_NULL_VALUE`` or ``NULL_VALUE``.
+        * a ``list`` of :py:class:`MetaNode` if ``metadata.type`` is ``OBJECT``, ``ARRAY``,
+          ``OBJECT_NAMED_OBJECT`` or ``OBJECT_NAMED_ARRAY``. For the fused member kinds the
+          list is the member's children **directly**: there is no separate inner ``OBJECT``
+          or ``ARRAY`` node wrapping them, so a consumer that wants the nesting back has to
+          rewrap using the member's own ``metadata.childCount``. An empty container is an
+          empty ``dict`` for object-shaped kinds and an empty ``list`` for array-shaped ones.
+        * a :py:class:`MetaNode` if ``metadata.type`` is ``OBJECT_KEY``.
+        * a ``str`` for ``STRING_VALUE``, ``OBJECT_STRING_VALUE`` and ``OBJECT_NAMED_STRING``.
+        * an ``int`` or ``float`` for ``NUMBER_VALUE``, ``OBJECT_NUMBER_VALUE`` and
+          ``OBJECT_NAMED_NUMBER``.
+        * a ``bool`` for ``BOOLEAN_VALUE``, ``OBJECT_BOOLEAN_VALUE`` and
+          ``OBJECT_NAMED_BOOLEAN``.
+        * ``None`` for ``NULL_VALUE``, ``OBJECT_NULL_VALUE`` and ``OBJECT_NAMED_NULL``.
         """
 
         metadata: Metadata
@@ -155,6 +167,16 @@ try:
             bool,
             None,
         ]
+
+    class PathSummaryNode(TypedDict):
+        """
+        One entry of a ``GET /{database}/{resource}/pathSummary`` response.
+        """
+
+        nodeKey: int
+        path: str
+        references: int
+        level: int
 
 
 except ImportError:
@@ -170,6 +192,7 @@ except ImportError:
     DeleteDiff = Dict
     Metadata = Dict
     MetaNode = Dict
+    PathSummaryNode = Dict
 
 import sys
 
