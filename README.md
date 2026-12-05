@@ -83,10 +83,10 @@ sirix = sirix_sync(client=Client(base_url="http://localhost:9443"))
 
 Node hashes are **off by default**: `resource.create(...)` sends `hashType=NONE`,
 matching the server default. Enable them explicitly with
-`resource.create(data, hash_type="ROLLING")`. The hash kinds are `ROLLING` and `NONE`;
-the server refuses any other, including the removed `POSTORDER`, with a 400. Be aware that
-while hashes are enabled a deleted value can still be confirmed from the hashes
-of its ancestors.
+`resource.create(data, hash_type="ROLLING")`. SirixDB 1.0 supports `ROLLING` and
+`NONE` and refuses other kinds, including the removed `POSTORDER`, with a 400.
+Older servers may still accept `POSTORDER`. Be aware that while hashes are enabled
+a deleted value can still be confirmed from the hashes of its ancestors.
 
 Hashes are what the `ETag`/`If-Match` optimistic-concurrency flow is built on, so
 `get_etag()` returns `None` and `update()`/`delete()` send no precondition for a

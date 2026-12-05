@@ -85,12 +85,11 @@ requirement ID below is stated there and covered by a test named after it.
 * `NodeType` gained the fused object-member kinds the 1.0 serializer emits:
   `OBJECT_NAMED_OBJECT`, `OBJECT_NAMED_ARRAY`, `OBJECT_NAMED_STRING`,
   `OBJECT_NAMED_NUMBER`, `OBJECT_NAMED_BOOLEAN`, `OBJECT_NAMED_NULL` (PY-101).
-* `Metadata` and `MetaNode` are total=False, since which fields appear depends on
-  the metadata mode and on whether the resource stores hashes.
-* The 1.0 hash kinds are `ROLLING` and `NONE`: `POSTORDER` is no longer documented,
-  and the server answers a `hashType=POSTORDER` request with a 400. `Metadata.hash`
-  now tells whether hashes are stored; `Metadata.descendantCount` is independent of
-  it and present whenever the resource stores descendant counts.
+* `Metadata` and `MetaNode` are total=False. Field availability, including
+  descendant counts independent of hashes, is documented in the
+  [Metadata API reference](https://pysirix.readthedocs.io/en/latest/pysirix.html#pysirix.types.Metadata).
+* Documented hash options follow SirixDB 1.0; see [Node hashes](README.md#node-hashes)
+  for supported kinds and compatibility with older servers.
 * The `httpx < 0.24` upper bound is gone; `setup.py`, `requirements.txt` and
   `requirements-all.txt` agree on `httpx >= 0.23`, and CI tests that floor.
 

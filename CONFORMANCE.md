@@ -56,7 +56,7 @@ The server treats some parameters as "present or absent", not "true or false".
 
 | ID | Requirement |
 |---|---|
-| PY-040 | `hashType` is always sent, and defaults to `NONE`, matching the server default. `ROLLING` reaches the server unchanged. The 1.0 hash kinds are `ROLLING` and `NONE`; a removed kind such as `POSTORDER` is not translated, and the server's 400 propagates as `SirixServerError`. |
+| PY-040 | `hashType` is always sent, and defaults to `NONE`, matching the server default. Explicit values reach the server unchanged, including removed kinds such as `POSTORDER`; any server rejection propagates as `SirixServerError`. See [Node hashes](README.md#node-hashes) for supported kinds and server compatibility. |
 | PY-041 | `commitMessage` and `commitTimestamp` are forwarded on resource creation when given. |
 | PY-042 | `Database.create_resources()` uploads serialized documents with `POST /{database}` using `multipart/form-data`. Each filename names a resource; every part uses the database type's media type. `hashType` defaults to `NONE`; `useDeweyIDs` is sent only when enabled. The server creates a missing database, imports files in order, and preserves earlier successful imports if a later file fails. |
 
