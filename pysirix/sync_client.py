@@ -296,7 +296,7 @@ class SyncClient:
         :param name: the name of the resource.
         :param data: the data to initialize the database with.
         :param hash_type: the node hash type, sent as the ``hashType`` query parameter:
-                ``"NONE"`` (the default), ``"ROLLING"`` or ``"POSTORDER"``. Node hashes are off by
+                ``"NONE"`` (the default) or ``"ROLLING"``. Node hashes are off by
                 default; enabling them lets a deleted value be confirmed from the hashes of its
                 ancestors.
         :param use_dewey_ids: whether to use DeweyIDs for node identification.

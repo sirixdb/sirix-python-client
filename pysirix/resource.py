@@ -55,8 +55,8 @@ class Resource:
                 May be an instance of ``dict``, or an instance of
                 ``xml.etree.ElementTree.Element`` (depending on the database type),
                 or a ``str`` of properly formed json or xml.
-        :param hash_type: the node hash type of the new resource: ``"NONE"`` (the default),
-                ``"ROLLING"`` or ``"POSTORDER"``. Node hashes are off by default.
+        :param hash_type: the node hash type of the new resource: ``"NONE"`` (the default)
+                or ``"ROLLING"``. Node hashes are off by default.
                 Hashes are an explicit choice: while they are enabled, a deleted value can still
                 be confirmed from the hashes of its ancestors, and a resource that stores hashes
                 cannot later be erased without residue. Leaving them off also removes the hash work
@@ -372,7 +372,7 @@ class Resource:
         Get the ETag of a given node.
 
         The ETag is the node's hash, so it is only meaningful for resources created with node
-        hashes enabled (``hash_type="ROLLING"`` or ``"POSTORDER"``). Node hashes are off by default;
+        hashes enabled (``hash_type="ROLLING"``). Node hashes are off by default;
         for such a resource the server returns no ETag (or an empty one).
 
         Use this value for write preconditions. The ETag represents the hash in
