@@ -53,7 +53,7 @@ class Database:
 
         :param resources: resource filenames mapped to serialized JSON or XML
                 documents (strings or bytes), all matching this database's type.
-        :param hash_type: ``NONE`` (default), ``ROLLING`` or ``POSTORDER``.
+        :param hash_type: ``NONE`` (default) or ``ROLLING``.
         :param use_dewey_ids: whether to store DeweyIDs.
 
         Existing resource names are replaced with a new history. Imports are

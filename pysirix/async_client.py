@@ -111,7 +111,7 @@ class AsyncClient:
         Call the ``/{database}/{resource}`` endpoint with a PUT request.
 
         ``hash_type`` is sent as the ``hashType`` query parameter and defaults to ``"NONE"``:
-        node hashes are off unless ``"ROLLING"`` or ``"POSTORDER"`` is passed explicitly.
+        node hashes are off unless ``"ROLLING"`` is passed explicitly.
         Enabling node hashes lets a deleted value be confirmed from the hashes of its ancestors.
 
         :raises: :py:class:`pysirix.SirixServerError`.

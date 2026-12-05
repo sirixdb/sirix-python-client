@@ -173,7 +173,7 @@ class JsonStoreBase(ABC):
         Stored subtree hashes are off by default (``hashType=NONE``), so a container's hash is zero and only
         its first revision is returned. Primitive leaves still derive hashes from their own content, so
         their value changes can be detected even with ``NONE``. To detect changes within a container,
-        create the resource with ``hash_type="ROLLING"`` or ``"POSTORDER"``
+        create the resource with ``hash_type="ROLLING"``
         (:py:meth:`pysirix.resource.Resource.create`).
         With ``subtree=False``, history uses the node's revision history rather than hash comparisons.
 

@@ -83,7 +83,8 @@ sirix = sirix_sync(client=Client(base_url="http://localhost:9443"))
 
 Node hashes are **off by default**: `resource.create(...)` sends `hashType=NONE`,
 matching the server default. Enable them explicitly with
-`resource.create(data, hash_type="ROLLING")` (or `"POSTORDER"`). Be aware that
+`resource.create(data, hash_type="ROLLING")`. The hash kinds are `ROLLING` and `NONE`;
+the server refuses any other, including the removed `POSTORDER`, with a 400. Be aware that
 while hashes are enabled a deleted value can still be confirmed from the hashes
 of its ancestors.
 

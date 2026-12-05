@@ -113,8 +113,11 @@ try:
 
     class Metadata(TypedDict, total=False):
         """
-        ``hash`` and ``descendantCount`` are omitted when stored node hashes are disabled
-        (the default for new resources; see :py:meth:`pysirix.resource.Resource.create`).
+        ``hash`` is omitted when stored node hashes are disabled (the default for new
+        resources; see :py:meth:`pysirix.resource.Resource.create`). ``descendantCount`` is
+        independent of hashes: it is present whenever the resource stores descendant counts, which
+        the 1.0 server does by default, including for a resource created without hashes. Older
+        servers emit it only together with ``hash``.
         ``childCount`` is provided for structural nodes (``OBJECT``, ``ARRAY``, and the
         fused ``OBJECT_NAMED_OBJECT``/``OBJECT_NAMED_ARRAY`` members).
 

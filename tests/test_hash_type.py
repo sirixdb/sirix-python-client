@@ -2,8 +2,8 @@
 Behavioral tests for the ``hashType`` sent when a resource is created.
 
 Node hashes are off by default: omitting ``hash_type`` must send ``hashType=NONE``
-through every entry point that creates a resource, and an explicit ``"ROLLING"`` /
-``"POSTORDER"`` must reach the server unchanged.
+through every entry point that creates a resource, and an explicit ``"ROLLING"``
+must reach the server unchanged.
 
 These tests assert at the transport boundary (``httpx.MockTransport`` records the real
 PUT request that the client builds), so they need no running SirixDB server.
@@ -95,14 +95,14 @@ def test_sync_xml_resource_create_defaults_to_hash_none():
     client.close()
 
 
-@pytest.mark.parametrize("hash_type", ["ROLLING", "POSTORDER", "NONE"])
+@pytest.mark.parametrize("hash_type", ["ROLLING", "NONE"])
 def test_sync_explicit_hash_type_reaches_server_unchanged(sync_env, hash_type):
     rec, sirix = sync_env
     sirix.database("db", DBType.JSON).resource("res").create([], hash_type=hash_type)
     assert hash_type_params(rec.only_put) == [hash_type]
 
 
-@pytest.mark.parametrize("hash_type", ["ROLLING", "POSTORDER"])
+@pytest.mark.parametrize("hash_type", ["ROLLING"])
 def test_sync_explicit_hash_type_reaches_server_unchanged_via_client(sync_env, hash_type):
     rec, sirix = sync_env
     sirix._client.create_resource("db", DBType.JSON, "res", "[]", hash_type)
@@ -129,6 +129,17 @@ def test_sync_invalid_hash_type_is_sent_and_server_error_propagates():
         sirix.database("db", DBType.JSON).resource("res").create([], hash_type="BOGUS")
     assert hash_type_params(rec.only_put) == ["BOGUS"]
     assert "Unknown hash type: BOGUS" in str(exc_info.value)
+    sirix.dispose()
+    client.close()
+
+
+def test_sync_removed_postorder_hash_type_is_sent_and_server_refusal_propagates():
+    rec = Recorder(status_code=400, body="Unknown hash type: POSTORDER")
+    client = httpx.Client(base_url="http://sirix.test", transport=httpx.MockTransport(rec))
+    sirix = pysirix.sirix_sync("admin", "admin", client)
+    with pytest.raises(SirixServerError):
+        sirix.database("db", DBType.JSON).resource("res").create([], hash_type="POSTORDER")
+    assert hash_type_params(rec.only_put) == ["POSTORDER"]
     sirix.dispose()
     client.close()
 
@@ -175,7 +186,7 @@ async def test_async_json_store_create_defaults_to_hash_none():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("hash_type", ["ROLLING", "POSTORDER", "NONE"])
+@pytest.mark.parametrize("hash_type", ["ROLLING", "NONE"])
 async def test_async_explicit_hash_type_reaches_server_unchanged(hash_type):
     async with async_session() as (rec, sirix):
         await sirix.database("db", DBType.JSON).resource("res").create([], hash_type=hash_type)
@@ -183,7 +194,7 @@ async def test_async_explicit_hash_type_reaches_server_unchanged(hash_type):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("hash_type", ["ROLLING", "POSTORDER"])
+@pytest.mark.parametrize("hash_type", ["ROLLING"])
 async def test_async_explicit_hash_type_reaches_server_unchanged_via_client(hash_type):
     async with async_session() as (rec, sirix):
         await sirix._client.create_resource("db", DBType.JSON, "res", "[]", hash_type)
@@ -205,3 +216,14 @@ async def test_async_invalid_hash_type_is_sent_and_server_error_propagates():
     assert "Unknown hash type: BOGUS" in str(exc_info.value)
     sirix.dispose()
     await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_removed_postorder_hash_type_is_sent_and_server_refusal_propagates():
+    rec = Recorder(status_code=400, body="Unknown hash type: POSTORDER")
+    async with async_session(rec) as (rec, sirix):
+        with pytest.raises(SirixServerError):
+            await sirix.database("db", DBType.JSON).resource("res").create(
+                [], hash_type="POSTORDER"
+            )
+        assert hash_type_params(rec.only_put) == ["POSTORDER"]
