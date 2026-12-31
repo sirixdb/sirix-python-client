@@ -31,6 +31,23 @@ xml_node = """
 """.lstrip().rstrip()
 
 
+def content(xml):
+    """Canonical form of an XML answer, however the server indented it.
+
+    White space between elements is dropped (no stored document here has any);
+    the text of an element without child elements is kept as it is.
+    """
+    root = ET.fromstring(xml)
+    for parent in root.iter():
+        if len(parent):
+            if parent.text and not parent.text.strip():
+                parent.text = None
+            for child in parent:
+                if child.tail and not child.tail.strip():
+                    child.tail = None
+    return ET.canonicalize(ET.tostring(root, encoding="unicode"))
+
+
 def setup_function():
     global client
     global sirix
@@ -54,9 +71,11 @@ def test_create_xml_database():
 
 
 def test_create_xml_resource():
-    assert resource.create(ET.fromstring("<a><b><c/></b></a>")).replace("\r", "") == xml_string
+    answer = resource.create(ET.fromstring("<a><b><c/></b></a>"))
+    assert content(answer) == content(xml_string)
 
 
 def test_read():
     resource.create(ET.fromstring("<a><b><c/></b></a>"))
-    assert ET.tostring(resource.read(2), encoding="unicode") == xml_node
+    answer = ET.tostring(resource.read(2), encoding="unicode")
+    assert content(answer) == content(xml_node)
